@@ -1,19 +1,30 @@
 # Valqora Starter Agents
 
-Starter AI agent templates, visual DAG blueprints, plain-English `SPEC.md` prompts, and sample datasets designed for **[Valqora Studio](https://build.valqoralabs.com)**.
+Production-grade 5-folder agent starter template and reference examples for **[Valqora Studio](https://build.valqoralabs.com)**.
 
-## Quickstart in Valqora Studio
+## Repository Layout
 
-1. Open **[build.valqoralabs.com](https://build.valqoralabs.com)** and sign in to your Studio Workbench.
-2. Create a new agent in **Agent Workspace** or type `/agent-builder` in the Coding Assistant.
-3. Copy any `SPEC.md` or `agent.flow.json` from `agents/` into your workspace and test directly inside the built-in **App** tab.
+- [`template/`](./template/) — Canonical 5-folder agent starter template (`agent/`, `mcp/`, `infra/`, `ui/`, `tests/`, root `agent.py` shim, `Dockerfile`, `requirements.txt`, and `TEMPLATE_CONTRACT.md`).
+- [`examples/customer-support-triage/`](./examples/customer-support-triage/) — 5-folder customer support triage agent (`SPEC.md`, deterministic SLA rules, HITL approval queue, standalone MCP server, Clean White 3-Zone UI, and tests).
+- [`examples/invoice-approval-auditor/`](./examples/invoice-approval-auditor/) — 5-folder AP invoice auditor (`SPEC.md`, deterministic PO/$2,500 threshold rules, finance sign-off gate, standalone MCP server, Clean White 3-Zone UI, and tests).
 
-## Included Templates
+## Architecture Highlights (`template/`)
 
-| Template | Use Case | Key Safety Gate |
-| :--- | :--- | :--- |
-| [`agents/customer-support-triage`](./agents/customer-support-triage/) | Classify incoming customer tickets, draft responses, and stage queue updates | Human approval before external customer replies |
-| [`agents/invoice-approval-auditor`](./agents/invoice-approval-auditor/) | Validate vendor invoices against PO rules and route high-value items | Mandatory finance sign-off above threshold |
+1. **`agent/`**: `app.py` (`compile_flow("agent/agent.flow.json")`, OTel spans, `_orig_invoke`, `(state, config=None)` with `thread_id`, `get_state`, `execute_action`), `agent.flow.json` (`Qwen/Qwen3.8-27B` 5-node DAG), `prompts.py`, `domain/` (0-LLM deterministic rules + audited actions), `guardrails/` (fail-closed pre-LLM & post-LLM checks), and `mcp_client.py`.
+2. **`mcp/`**: Standalone MCP server boundary (`manifest.json`, `servers.yaml`, `server.py` supporting stdio + HTTP/SSE JSON-RPC 2.0 with `service="mcp-server"` OTel spans, `Dockerfile`).
+3. **`infra/`**: Declarative `config.yaml` (`agent.mode`, `data.provider: inbuilt|external`, `memory.provider: inbuilt|external`, `mcp.expose_server`), SQLite WAL <-> `valqora.connectors.DBConnector` (`VALQORA_CUSTOMER_DB_DSN`), SQLite WAL <-> Postgres `AgentCheckpointer` (`VALQORA_AGENT_MEMORY_DSN`), single-flight `sync.py`, `.env.example`, and `docker-compose.yml`.
+4. **`ui/`**: Node 22 + Vite + React 18 + TypeScript + Tailwind Clean White 3-Zone Operational Workspace (`base: './'`, relative `./api/*` and `./ask` calls, lightweight SVG `TrendChart`, Markdown `AssistantWidget` with `thread_id`, and `RuntimeView`).
+5. **`tests/`**: Unit (`rules`, `guardrails`, `infra`), integration (`mcp_server`, `api`), and live `/ask` evaluation gates (`golden_cases.json`, `test_live_ask.py`).
+
+## Verification Commands
+
+```bash
+# Python unit & integration tests
+PYTHONPATH=/opt/valqora-sdk:./template pytest template/tests/unit template/tests/integration -v
+
+# Frontend build (Node 22+)
+cd template/ui && npm install && npm run build
+```
 
 ## Resources
 

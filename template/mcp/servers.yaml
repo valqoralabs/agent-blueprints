@@ -1,0 +1,16 @@
+# Declarative MCP Server Registry (local inbuilt boundary + optional external MCP servers)
+
+inbuilt:
+  name: valqora-agent-mcp
+  enabled: true
+  transport: inprocess # inprocess | stdio | sse
+  command: ["python3", "-m", "mcp.server", "--stdio"]
+  url: "http://127.0.0.1:9090/mcp"
+
+external:
+  - name: external-analytics-mcp
+    enabled: false
+    transport: http
+    url_env: VALQORA_EXTERNAL_MCP_URL
+    token_env: VALQORA_EXTERNAL_MCP_TOKEN
+    description: "Optional external MCP server enabled by setting VALQORA_EXTERNAL_MCP_URL and enabled: true"

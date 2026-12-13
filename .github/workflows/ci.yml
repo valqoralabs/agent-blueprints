@@ -1,0 +1,208 @@
+name: Starter Template CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  python-tests:
+    name: Python Unit & Integration Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r template/requirements.txt
+
+      - name: Prepare CI valqora runtime shim when SDK is absent
+        run: |
+          mkdir -p "$RUNNER_TEMP/valqora_sdk/valqora/connectors"
+          cat <<'EOF' > "$RUNNER_TEMP/valqora_sdk/valqora/__init__.py"
+          from valqora.runtime import compile_flow, tool
+          from valqora.telemetry import init_otel_telemetry, record_otel_span, get_otel_spans, span
+          EOF
+          cat <<'EOF' > "$RUNNER_TEMP/valqora_sdk/valqora/telemetry.py"
+          import contextlib, time, uuid
+          _SPANS = []
+          def init_otel_telemetry(service_name="agent"):
+              return {"service.name": service_name}
+          def record_otel_span(name, service="agent", kind="INTERNAL", duration_ms=0.0, status="OK", message="", attributes=None, start_time_unix_ms=None, **kw):
+              rec = {"span_id": uuid.uuid4().hex[:16], "service": service, "operation": name, "status": status, "duration_ms": duration_ms, "message": message, "attributes": attributes or {}}
+              _SPANS.append(rec)
+              return rec
+          def get_otel_spans(limit=100):
+              return list(reversed(_SPANS[-limit:]))
+          @contextlib.contextmanager
+          def span(name, service="agent", kind="INTERNAL", attributes=None):
+              t0 = time.perf_counter()
+              attrs = dict(attributes or {})
+              try:
+                  yield attrs
+              finally:
+                  record_otel_span(name, service=service, kind=kind, duration_ms=(time.perf_counter()-t0)*1000.0, attributes=attrs)
+          EOF
+          cat <<'EOF' > "$RUNNER_TEMP/valqora_sdk/valqora/client.py"
+          class GatewayClient:
+              def chat_completion(self, messages, model="Qwen/Qwen3.8-27B", **kw):
+                  raise RuntimeError("No gateway in CI")
+          EOF
+          cat <<'EOF' > "$RUNNER_TEMP/valqora_sdk/valqora/memory.py"
+          import json, os, sqlite3, time, uuid
+          class AgentCheckpointer:
+              def __init__(self, db_path="data/checkpoints.db", postgres_dsn=""):
+                  self.db_path = db_path
+                  self._use_postgres = False
+                  self.postgres_dsn = ""
+              def _conn(self):
+                  os.makedirs(os.path.dirname(self.db_path) or ".", exist_ok=True)
+                  c = sqlite3.connect(self.db_path, check_same_thread=False)
+                  c.row_factory = sqlite3.Row
+                  c.execute("CREATE TABLE IF NOT EXISTS ckpt (thread_id TEXT, checkpoint_id TEXT, step INTEGER, messages_json TEXT, state_json TEXT, metadata_json TEXT, created_at TEXT)")
+                  return c
+              def put(self, thread_id, state, messages=None, metadata=None):
+                  with self._conn() as c:
+                      prior = self.get_tuple(thread_id)
+                      step = (prior["step"] + 1) if prior else 1
+                      cid = f"ckpt-{uuid.uuid4().hex[:8]}"
+                      ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                      msgs = list(messages if messages is not None else [])
+                      c.execute("INSERT INTO ckpt VALUES (?, ?, ?, ?, ?, ?, ?)", (thread_id, cid, step, json.dumps(msgs), json.dumps(state, default=str), json.dumps(metadata or {}), ts))
+                      c.commit()
+                      return {"thread_id": thread_id, "checkpoint_id": cid, "step": step, "messages": msgs}
+              def get_tuple(self, thread_id):
+                  if not os.path.exists(self.db_path):
+                      return None
+                  with self._conn() as c:
+                      r = c.execute("SELECT * FROM ckpt WHERE thread_id=? ORDER BY step DESC LIMIT 1", (thread_id,)).fetchone()
+                      return None if not r else {"thread_id": r["thread_id"], "checkpoint_id": r["checkpoint_id"], "step": r["step"], "messages": json.loads(r["messages_json"]), "state": json.loads(r["state_json"])}
+              def list_checkpoints(self, thread_id, limit=20):
+                  t = self.get_tuple(thread_id)
+                  return [t] if t else []
+              def list_threads(self, limit=50):
+                  if not os.path.exists(self.db_path):
+                      return []
+                  with self._conn() as c:
+                      rows = c.execute("SELECT thread_id, checkpoint_id, MAX(step) AS step, messages_json, created_at FROM ckpt GROUP BY thread_id LIMIT ?", (limit,)).fetchall()
+                      return [{"thread_id": r["thread_id"], "checkpoint_id": r["checkpoint_id"], "step": r["step"], "message_count": len(json.loads(r["messages_json"]))} for r in rows]
+          EOF
+          cat <<'EOF' > "$RUNNER_TEMP/valqora_sdk/valqora/connectors/__init__.py"
+          class DBConnector:
+              def __init__(self, dsn=None, lazy_connect=False, max_rows_default=100):
+                  self.dsn = dsn
+              def execute_safe_query(self, query, params=None, max_rows=None):
+                  return {"status": "SUCCESS", "data": []}
+          EOF
+          cat <<'EOF' > "$RUNNER_TEMP/valqora_sdk/valqora/runtime.py"
+          import json, os
+          from valqora.client import GatewayClient
+          from valqora.memory import AgentCheckpointer
+          from valqora.telemetry import record_otel_span
+          def tool(name_or_func=None, name=None, description=None):
+              if callable(name_or_func):
+                  return name_or_func
+              def dec(fn):
+                  return fn
+              return dec
+          class CompiledFlow:
+              def __init__(self, flow_data, handlers=None):
+                  self.flow_data = flow_data
+                  self.handlers = handlers or {}
+                  self.name = flow_data.get("name", "starter-agent")
+                  self.checkpointer = AgentCheckpointer()
+              def invoke(self, state, config=None):
+                  s = dict(state)
+                  tid = (config or {}).get("configurable", {}).get("thread_id") or s.get("thread_id")
+                  client = GatewayClient()
+                  tools = self.handlers.get("tools_node") or {}
+                  msgs = [{"role": "user", "content": s.get("user_prompt", "")}]
+                  try:
+                      res = client.chat_completion(messages=msgs, model="Qwen/Qwen3.8-27B")
+                      choice = res["choices"][0]["message"]
+                      if choice.get("tool_calls"):
+                          for tc in choice["tool_calls"]:
+                              fn = tools[tc["function"]["name"]]
+                              fn(**json.loads(tc["function"]["arguments"]))
+                          res2 = client.chat_completion(messages=msgs, model="Qwen/Qwen3.8-27B")
+                          text = res2["choices"][0]["message"]["content"]
+                      else:
+                          text = choice.get("content", "")
+                      s["llm_fallback"] = False
+                  except Exception:
+                      text = "fallback"
+                      s["llm_fallback"] = True
+                  s["response"] = text
+                  s["final_output"] = text
+                  if tid:
+                      msgs.append({"role": "assistant", "content": text})
+                      self.checkpointer.put(tid, s, messages=msgs)
+                      s["thread_id"] = tid
+                  record_otel_span("agent.invoke", service="agent")
+                  return s
+          def compile_flow(flow_path="agent.flow.json", handlers=None):
+              data = json.load(open(flow_path)) if isinstance(flow_path, str) and os.path.exists(flow_path) else {"name": "starter-agent", "nodes": []}
+              return CompiledFlow(data, handlers)
+          EOF
+          cat <<'EOF' > "$RUNNER_TEMP/valqora_sdk/valqora/serve.py"
+          import hmac, importlib, json, os, sys
+          from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+          from valqora.telemetry import get_otel_spans
+          def create_server(entrypoint="agent.py:app", port=0, host="127.0.0.1"):
+              mod, _, attr = entrypoint.partition(":")
+              mod = mod[:-3] if mod.endswith(".py") else mod
+              app = getattr(importlib.import_module(mod.replace("/", ".")), attr)
+              key = os.getenv("VALQORA_API_KEY", "")
+              class H(BaseHTTPRequestHandler):
+                  def log_message(self, *a): pass
+                  def _auth(self):
+                      parts = self.headers.get("Authorization", "").split()
+                      return bool(key) and len(parts) == 2 and parts[0].lower() == "bearer" and hmac.compare_digest(parts[1], key)
+                  def _send(self, code, data):
+                      b = json.dumps(data).encode()
+                      self.send_response(code); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+                  def do_GET(self):
+                      if self.path == "/healthz": return self._send(200, {"status": "ok"})
+                      if not self._auth(): return self._send(401, {"error": "unauthorized"})
+                      if self.path == "/api/state": return self._send(200, app.get_state())
+                      if self.path == "/api/threads": return self._send(200, {"status": "ok", "threads": app.list_threads()})
+                      if self.path == "/api/otel": return self._send(200, {"status": "ok", "spans": get_otel_spans(100)})
+                      self._send(404, {"error": "not found"})
+                  def do_POST(self):
+                      if not self._auth(): return self._send(401, {"error": "unauthorized"})
+                      body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))).decode())
+                      if self.path == "/api/action": return self._send(200, app.execute_action(body))
+                      if self.path == "/ask":
+                          tid = body.get("thread_id")
+                          res = app.invoke({"user_prompt": body["prompt"], "thread_id": tid}, config={"configurable": {"thread_id": tid}} if tid else None)
+                          res.pop("sanitized", None)
+                          return self._send(200, res)
+                      self._send(404, {"error": "not found"})
+              return ThreadingHTTPServer((host, port), H)
+          EOF
+
+      - name: Run pytest on template unit & integration tests
+        run: |
+          PYTHONPATH="$RUNNER_TEMP/valqora_sdk:$PWD/template" pytest template/tests/unit template/tests/integration -v
+
+  ui-build:
+    name: Node 22 UI Typecheck & Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install & build template UI
+        working-directory: template/ui
+        run: |
+          npm install
+          npm run build

@@ -1,0 +1,50 @@
+{
+  "$schema": "https://valqora.com/schemas/v1/mcp-manifest.json",
+  "name": "valqora-agent-mcp-server",
+  "version": "1.0.0",
+  "transports": {
+    "stdio": {
+      "command": "python3",
+      "args": ["-m", "mcp.server", "--stdio"]
+    },
+    "sse": {
+      "enabled": true,
+      "sse_endpoint": "/sse",
+      "messages_endpoint": "/messages",
+      "rpc_endpoint": "/mcp",
+      "port": 9090
+    }
+  },
+  "tools": [
+    {
+      "name": "list_records",
+      "description": "List operational records from the active data provider (SQLite WAL or external DBConnector).",
+      "permissions": ["db:read"]
+    },
+    {
+      "name": "get_record",
+      "description": "Retrieve a single record by exact ID along with its deterministic rule evaluation.",
+      "permissions": ["db:read", "rules:evaluate"]
+    },
+    {
+      "name": "evaluate_domain_rules",
+      "description": "Run deterministic 0-LLM rule evaluation across all operational records.",
+      "permissions": ["db:read", "rules:evaluate"]
+    },
+    {
+      "name": "query_domain_sql",
+      "description": "Execute a validated read-only SELECT/WITH/EXPLAIN SQL query against the domain store.",
+      "permissions": ["db:read"]
+    },
+    {
+      "name": "get_runtime_status",
+      "description": "Inspect active agent mode, data provider, memory provider, and MCP server configuration.",
+      "permissions": ["runtime:read"]
+    }
+  ],
+  "security": {
+    "zero_secrets": true,
+    "read_only_sql": true,
+    "max_payload_bytes": 1048576
+  }
+}

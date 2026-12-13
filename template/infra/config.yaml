@@ -1,0 +1,31 @@
+# Single declarative runtime surface for this Valqora agent.
+# Customize values here or override via environment variables (see infra/.env.example).
+
+agent:
+  name: Starter Agent
+  slug: starter-agent
+  mode: hitl-approval # read-only | hitl-approval | autonomous
+  model: Qwen/Qwen3.8-27B
+  temperature: 0.2
+
+data:
+  provider: inbuilt # inbuilt | external
+  sqlite_path: data/state.db
+  external_dsn_env: VALQORA_CUSTOMER_DB_DSN
+  read_only_external: true
+  max_rows: 200
+
+memory:
+  provider: inbuilt # inbuilt | external
+  sqlite_path: data/checkpoints.db
+  external_dsn_env: VALQORA_AGENT_MEMORY_DSN
+
+mcp:
+  expose_server: true
+  transport: inprocess # inprocess | stdio | sse
+  port: 9090
+  servers_config: mcp/servers.yaml
+
+sync:
+  enabled: false
+  poll_interval_seconds: 30
