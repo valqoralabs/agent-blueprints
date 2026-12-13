@@ -1,0 +1,18 @@
+[
+  {
+    "invoice_id": "INV-2026-8801",
+    "vendor": "CloudScale Hosting Ltd",
+    "po_number": "PO-4410",
+    "amount_usd": 840.00,
+    "po_authorized_usd": 900.00,
+    "notes": "Monthly compute reservation"
+  },
+  {
+    "invoice_id": "INV-2026-8802",
+    "vendor": "Northstar Advisory Partners",
+    "po_number": "",
+    "amount_usd": 4200.00,
+    "po_authorized_usd": 0.00,
+    "notes": "Quarterly security assessment (missing PO reference)"
+  }
+]
