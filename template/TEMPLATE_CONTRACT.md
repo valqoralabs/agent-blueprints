@@ -109,20 +109,92 @@ Every Valqora agent instantiated from `template/` uses a strict, modular 5-folde
 
 ---
 
+## 2.5. One-Screen Valqora SDK & HTTP Runtime Contract Sheet
+
+### Exact SDK Imports (`PYTHONPATH=/opt/valqora-sdk`)
+```python
+from valqora import (
+    compile_flow,
+    CompiledFlow,
+    tool,
+    RequestContext,
+    register_route,
+    get_verified_user_email,
+    init_otel_telemetry,
+    trace_span,
+    span,
+    async_span,
+    record_otel_span,
+)
+from valqora.connectors import DBConnector, GmailConnector, SlackConnector, GitHubConnector
+from valqora.memory import AgentCheckpointer
+```
+
+### `CompiledFlow` Runtime Hooks (`agent/app.py`)
+- `app = compile_flow("agent/agent.flow.json", handlers={...})` returns a `CompiledFlow`.
+- `app.invoke(state, config=None)` (`POST /ask`): save `_orig_invoke = app.invoke` first, forward `thread_id` (`config={"configurable": {"thread_id": ...}}` or `state["thread_id"]`), and only return deterministic fallback text when `result.get("llm_fallback") is True`.
+- `app.get_state()` or `app.get_state(ctx: RequestContext)` (`GET /api/state`): `ctx` is optional.
+- `app.execute_action(payload)` or `app.execute_action(payload, ctx: RequestContext)` (`POST /api/action`): `ctx` is optional.
+- Thread inspection: `app.list_threads` (`GET /api/threads`) and `app.get_thread_history` (`GET /api/threads/<id>`).
+
+### Custom `/api/*` Endpoints (`@app.route` & `register_route`)
+- Register custom routes on `CompiledFlow` via `@app.route("/api/<name>", methods=("GET", "POST"))` or via `register_route(app, "/api/<name>", fn, methods=("GET", "POST", "PUT", "DELETE", "PATCH"))` (imperative or `@register_route(app, "/api/<name>", methods=...)`; works on both `CompiledFlow` and wrapper apps).
+- Paths must start with `"/api/"` and have length `> len("/api/")` (`"/healthz"`, `"/ask"`, and `"/api/otel"` are reserved; `"/api/state"`, `"/api/action"`, and `"/api/threads"` remain on their built-in hooks).
+- Handlers receive `ctx: RequestContext` (or zero args if `fn()` takes none):
+  - `.method` (`"GET"`, `"POST"`, `"PUT"`, `"DELETE"`, `"PATCH"`), `.path`, `.raw_path`
+  - `.query` (`dict[str, str]`, last value per key), `.query_multi` (`dict[str, list[str]]`)
+  - `.headers`, `.header(name, default="")` (case-insensitive)
+  - `.user_email`: server-verified `X-Valqora-User-Email` injected by Studio (`/dev/<agent>/`) and Apps Broker (`/applications/<id>/`), lowercased (`""` if absent; also via `get_verified_user_email(ctx)`)
+  - `.body` (`bytes`, `<= 1 MiB` -> `413`), `.json(default=None)` (parses UTF-8 JSON; malformed payload raises `ValueError` -> `400`)
+- Return a `dict`/`list` (`200` JSON) or `(status_code, payload[, headers_dict])` (`dict`/`list` -> JSON, `str` -> `text/plain; charset=utf-8`, `bytes` -> `application/octet-stream`).
+- `valqora.serve` enforces Bearer auth (`401`) on all `/ask` and `/api/*` endpoints (`/healthz` stays open), `405` on unregistered methods, `400` on `ValueError`, `.status_code` (`400..499`) if set, and a fixed `500` on unexpected errors.
+
+```python
+@app.route("/api/progress", methods=("GET", "POST", "PUT", "DELETE"))
+def handle_progress(ctx: RequestContext):
+    if not ctx.user_email:
+        return (401, {"error": "signed-in user required"})
+    if ctx.method == "GET":
+        return {"user": ctx.user_email, "step": ctx.query.get("step", "1")}
+    payload = ctx.json(default={})
+    return (200, {"user": ctx.user_email, "saved": payload})
+```
+
+### OpenTelemetry Instrumentation
+- Call `init_otel_telemetry(service_name="agent")` in `agent/app.py` and `service_name="mcp-server"` in `mcp/server.py`.
+- Record spans with `with span("...", service="agent", kind="SERVER"):`, `@trace_span(...)`, `async_span(...)`, or `record_otel_span(...)`. Studio and Apps Broker sync OTel spans automatically for `/ask` and custom `/api/*` requests.
+
+### Forbidden Anti-Patterns (Never Do These)
+- **NEVER** import or monkey-patch `valqora.serve._Handler` or `valqora.serve._Server`.
+- **NEVER** write a custom HTTP server script or wrapper (always serve `agent.py:app` via `python3 -m valqora.serve`).
+- **NEVER** create a local `valqora/` directory or `valqora/__init__.py` inside the workspace or agent directory (it shadows `/opt/valqora-sdk/valqora`).
+- **NEVER** write recursive `app.invoke(...)` calls inside `invoke` (always delegate through `_orig_invoke = app.invoke`).
+- **NEVER** wrap `_orig_invoke(...)` in a bare `except Exception:` block (only return deterministic fallback text when `result.get("llm_fallback") is True`).
+
+---
+
 ## 3. Exact Verification & Build Commands
 
 Run from the agent directory (`<agent-slug>/`), with `PYTHONPATH` including `/opt/valqora-sdk` (or repo root) and `.`:
 
 ```bash
-# 1. Unit & integration suite (offline-safe)
-PYTHONPATH=. pytest tests/unit tests/integration -v
+# Single-Turn Batched Verification (UI production build + unit/integration + live /ask eval)
+(cd ui && (test -d node_modules || npm install --no-audit --no-fund || ln -s /opt/valqora-starter-ui-deps/node_modules node_modules) && npm run build) && \
+PYTHONPATH=/opt/valqora-sdk:. pytest tests/unit tests/integration tests/evals/test_live_ask.py -v
+```
 
-# 2. Live /ask evaluation gate (requires live Valqora inference gateway)
-PYTHONPATH=. pytest tests/evals/test_live_ask.py -v
+Drill into individual commands only if the batched verification fails or when running locally:
 
-# 3. Frontend production bundle (Node 22+)
+```bash
+# Targeted unit & integration suite (offline-safe)
+PYTHONPATH=/opt/valqora-sdk:. pytest tests/unit tests/integration -v
+
+# Targeted live /ask evaluation gate (requires live Valqora inference gateway)
+PYTHONPATH=/opt/valqora-sdk:. pytest tests/evals/test_live_ask.py -v
+
+# Frontend production bundle only (Node 22+)
 cd ui && npm install && npm run build
 
-# 4. Run runtime server locally
+# Run runtime server locally
 VALQORA_ENTRYPOINT=agent.py:app VALQORA_API_KEY=dev-key python3 -m valqora.serve
 ```
