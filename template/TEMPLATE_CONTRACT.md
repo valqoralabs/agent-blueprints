@@ -198,3 +198,23 @@ cd ui && npm install && npm run build
 # Run runtime server locally
 VALQORA_ENTRYPOINT=agent.py:app VALQORA_API_KEY=dev-key python3 -m valqora.serve
 ```
+
+## F28 Production Primitives (`valqora` SDK & Control Plane)
+
+- **Streaming Copilot (`POST /ask/stream` & `ui_context`/`ui_actions`):**
+  - `POST /ask` and `POST /ask/stream` accept an optional `ui_context: dict`.
+  - Implement `invoke_stream(state)` yielding `{"event": "token"|"tool_call"|"ui_action"|"done"|"error", "data": {...}}` (or raw `str` token chunks), or return `ui_actions: list[dict]` from `invoke()` / tools.
+  - Both `/applications/{id}/ask/stream` and `/dev/<agent>/ask/stream` flush SSE chunks unbuffered.
+- **Hybrid Long-Term Memory & Embeddings:**
+  - `HybridMemoryStore` (`from valqora import HybridMemoryStore`) provides read-write semantic + episodic memory (`upsert`, `record_episode`, `get`, `delete`, `list_episodes`, `search` with RRF over lexical + vector + metadata predicates) using Postgres/`pgvector` (`VALQORA_AGENT_MEMORY_DSN`) or SQLite WAL fallback. Keep strictly separate from read-only `DBConnector`.
+  - `GatewayClient().embed(texts, model="text-embedding-3-small")` generates embedding vectors with live token metering.
+- **Two-Way Messaging & Signed Webhook Passthrough:**
+  - `TeamsConnector` (`valqora.connectors.teams`): Adaptive Card v1.4 builder (`Action.Execute` / `Action.OpenUrl`), Power Automate / Incoming Webhook (`VALQORA_TEAMS_WEBHOOK_URL`), and Graph channel post (`VALQORA_MS_GRAPH_TOKEN`).
+  - `EmailConnector` (`valqora.connectors.email`): SMTP TLS/SSL (`VALQORA_SMTP_*`) and Microsoft Graph `sendMail` (`VALQORA_MS_GRAPH_TOKEN`) with threading headers (`In-Reply-To`, `References`).
+  - Mount inbound external callbacks under `@app.route("/api/webhooks/<name>", methods=("POST",))` and authenticate fail-closed with `verify_webhook_request(ctx, secret=..., bearer_token=...)` (`valqora.webhooks`). The Apps Broker wakes sleeping apps and forwards signature headers (mapping inbound `Authorization` to `X-Valqora-Webhook-Authorization`) while keeping all non-webhook routes cookie/token-gated.
+- **Real Judge & Calibration Telemetry:**
+  - Emit structured OTel spans (`valqora.judge.review`, `valqora.eval.calibration`) via `record_judge_span(verdict, raw_confidence, adjusted_confidence, ...)` and `record_calibration_outcome(action_id, predicted_value, actual_value, ...)`.
+  - `get_calibration_summary()` returns live aggregates; default `CompiledFlow.get_state()` is domain-neutral and includes live `calibration`.
+- **Durable Cron/Timezone Schedules:**
+  - `POST /api/v1/schedules` supports 5-field `cron_expr`, IANA `timezone`, and `target_path` (default `/api/sweep`, automatic fallback to `/ask` on `404`/`405`).
+  - Inspect execution history via `GET /api/v1/schedules/{agent}/runs`.
