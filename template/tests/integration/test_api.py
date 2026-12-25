@@ -138,3 +138,38 @@ def test_healthz_auth_state_action_ask_and_threads(running_server) -> None:
     services = {s["service"] for s in otel_res["spans"]}
     assert "agent" in services
     assert "mcp-server" in services
+
+
+def test_sweep_endpoint_auth_and_canonical_receipt(running_server) -> None:
+    base_url, token = running_server
+
+    with pytest.raises(urllib.error.HTTPError) as unauth:
+        _http_json(f"{base_url}/api/sweep", method="POST", body={})
+    assert unauth.value.code == 401
+
+    status, receipt = _http_json(f"{base_url}/api/sweep", method="POST", token=token, body={})
+    assert status == 200
+    assert set(receipt.keys()) == {
+        "status",
+        "headline",
+        "summary",
+        "findings_count",
+        "critical_count",
+        "pending_approvals",
+        "guardrail_blocks",
+        "llm_cost_usd",
+        "warehouse_bytes_billed",
+        "warehouse_cost_usd",
+        "items",
+    }
+    assert receipt["status"] == "ok"
+    assert receipt["headline"]
+    assert receipt["summary"]
+    assert receipt["guardrail_blocks"] == 0
+    assert receipt["llm_cost_usd"] == 0.0
+    assert receipt["warehouse_bytes_billed"] == 0
+    assert receipt["warehouse_cost_usd"] == 0.0
+    assert isinstance(receipt["items"], list)
+    assert receipt["findings_count"] >= len(receipt["items"])
+    for item in receipt["items"]:
+        assert {"id", "severity", "title", "detail", "action_required"}.issubset(item.keys())

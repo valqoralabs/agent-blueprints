@@ -90,6 +90,76 @@ def execute_action(payload: Dict[str, Any]) -> Dict[str, Any]:
         return res
 
 
+def run_sweep(ctx: Any = None) -> Dict[str, Any]:
+    """Run a deterministic 0-LLM SLA & refund-policy sweep for `POST /api/sweep`."""
+    _ = ctx
+    with span("app.run_sweep", service="agent", kind="SERVER"):
+        state = get_state()
+        records = state.get("records") or []
+        findings = state.get("findings") or []
+        actionable = [f for f in findings if f.get("severity") in ("critical", "warning")]
+        critical = [f for f in actionable if f.get("severity") == "critical"]
+        pending_statuses = {"flagged", "open", "revision_requested"}
+        pending_approvals = sum(
+            1 for r in records if str(r.get("status") or "").lower() in pending_statuses
+        )
+        open_queue = sum(
+            1 for r in records if str(r.get("status") or "").lower() not in ("approved", "resolved", "rejected")
+        )
+        flagged_records = [
+            r for r in records
+            if str(r.get("severity") or "").lower() in ("critical", "warning")
+            and str(r.get("status") or "").lower() not in ("approved", "resolved", "rejected")
+        ]
+        items = [
+            {
+                "id": str(r.get("id") or f"SUP-{idx:03d}"),
+                "severity": str(r.get("severity") or "warning").lower(),
+                "title": f"{r.get('id')} · {r.get('title') or r.get('category') or 'Support Ticket'}",
+                "detail": (
+                    f"{r.get('account_tier') or 'Standard'} · {r.get('rule_detail') or ''} "
+                    f"(urgency {int(r.get('urgency_score') or 0)}/100)"
+                ).strip(),
+                "action_required": str(r.get("status") or "").lower() in pending_statuses,
+            }
+            for idx, r in enumerate(flagged_records[:10], start=1)
+        ]
+        if actionable:
+            top = flagged_records[0] if flagged_records else None
+            top_clause = (
+                f" Highest-urgency ticket is {top.get('id')} (score {int(top.get('urgency_score') or 0)}/100)."
+                if top else ""
+            )
+            headline = (
+                f"Support triage: {len(actionable)} SLA/policy flag(s) "
+                f"({len(critical)} critical), {pending_approvals} awaiting sign-off"
+            )
+            summary = (
+                f"Deterministic queue sweep checked {len(records)} ticket(s) ({open_queue} open) with 0 LLM calls. "
+                f"Detected {len(actionable)} SLA or policy breach(es) ({len(critical)} critical) "
+                f"and {pending_approvals} draft reply(ies) pending approval.{top_clause}"
+            )
+        else:
+            headline = f"Support triage: All {len(records)} ticket(s) within SLA and policy caps"
+            summary = (
+                f"Deterministic queue sweep checked {len(records)} ticket(s) ({open_queue} open) with 0 LLM calls. "
+                f"No SLA breaches or refund-cap violations found ({pending_approvals} pending approval(s))."
+            )
+        return {
+            "status": "ok",
+            "headline": headline,
+            "summary": summary,
+            "findings_count": len(actionable),
+            "critical_count": len(critical),
+            "pending_approvals": pending_approvals,
+            "guardrail_blocks": 0,
+            "llm_cost_usd": 0.0,
+            "warehouse_bytes_billed": 0,
+            "warehouse_cost_usd": 0.0,
+            "items": items,
+        }
+
+
 def _deterministic_fallback_summary(prompt: str) -> str:
     """Grounded summary used ONLY when `CompiledFlow` reports `llm_fallback is True`."""
     records = db.list_records(limit=20)
@@ -188,5 +258,6 @@ def invoke(state: Dict[str, Any], config: Optional[Dict[str, Any]] = None) -> Di
 app.invoke = invoke
 app.get_state = get_state
 app.execute_action = execute_action
+app.run_sweep = run_sweep
 app.list_threads = memory.list_threads
 app.get_thread_history = memory.get_thread_history

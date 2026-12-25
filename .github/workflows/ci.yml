@@ -298,6 +298,15 @@ jobs:
                               return self._send(200, app.execute_action(body))
                           except ValueError as exc:
                               return self._send(getattr(exc, "status_code", 400), {"error": str(exc)})
+                      if path == "/api/sweep":
+                          raw_len = int(self.headers.get("Content-Length", 0) or 0)
+                          body = self.rfile.read(raw_len) if raw_len else b""
+                          ctx = RequestContext(method="POST", path=path, raw_path=self.path, query={}, headers=dict(self.headers.items()), body=body)
+                          fn = getattr(app, "run_sweep", None)
+                          if callable(fn):
+                              params = inspect.signature(fn).parameters
+                              return self._send(200, fn(ctx) if params else fn())
+                          return self._send(200, {"status": "ok", "headline": "sweep complete", "summary": "no run_sweep handler", "findings_count": 0, "critical_count": 0, "pending_approvals": 0, "guardrail_blocks": 0, "llm_cost_usd": 0.0, "warehouse_bytes_billed": 0, "warehouse_cost_usd": 0.0, "items": []})
                       if path == "/ask":
                           body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))).decode())
                           tid = body.get("thread_id")

@@ -90,6 +90,66 @@ def execute_action(payload: Dict[str, Any]) -> Dict[str, Any]:
         return res
 
 
+def run_sweep(ctx: Any = None) -> Dict[str, Any]:
+    """Run a deterministic 0-LLM operational sweep for `POST /api/sweep`."""
+    _ = ctx
+    with span("app.run_sweep", service="agent", kind="SERVER"):
+        state = get_state()
+        records = state.get("records") or []
+        findings = state.get("findings") or []
+        actionable = [f for f in findings if f.get("severity") in ("critical", "warning")]
+        critical = [f for f in actionable if f.get("severity") == "critical"]
+        pending_statuses = {"open", "flagged", "revision_requested", "pending"}
+        pending_approvals = sum(
+            1 for r in records if str(r.get("status") or "").lower() in pending_statuses
+        )
+        record_status = {str(r.get("id") or ""): str(r.get("status") or "").lower() for r in records}
+        sev_rank = {"critical": 2, "warning": 1}
+        ordered = sorted(
+            actionable,
+            key=lambda f: (-sev_rank.get(str(f.get("severity")), 0), str(f.get("record_id") or "")),
+        )
+        items = [
+            {
+                "id": str(f.get("record_id") or f.get("rule_id") or f"ITEM-{idx:03d}"),
+                "severity": str(f.get("severity") or "warning").lower(),
+                "title": str(f.get("title") or f.get("rule_id") or "Flagged record"),
+                "detail": str(f.get("detail") or ""),
+                "action_required": record_status.get(str(f.get("record_id") or ""), "open") in pending_statuses,
+            }
+            for idx, f in enumerate(ordered[:10], start=1)
+        ]
+        if actionable:
+            headline = (
+                f"{cfg.agent.name}: {len(actionable)} flagged finding(s) "
+                f"({len(critical)} critical), {pending_approvals} pending approval(s)"
+            )
+            summary = (
+                f"Deterministic rule sweep evaluated {len(records)} monitored record(s) with 0 LLM calls. "
+                f"Found {len(actionable)} finding(s) ({len(critical)} critical) and "
+                f"{pending_approvals} item(s) awaiting operator review."
+            )
+        else:
+            headline = f"{cfg.agent.name}: All {len(records)} record(s) within policy bounds"
+            summary = (
+                f"Deterministic rule sweep evaluated {len(records)} monitored record(s) with 0 LLM calls. "
+                f"No threshold breaches were detected ({pending_approvals} pending approval(s))."
+            )
+        return {
+            "status": "ok",
+            "headline": headline,
+            "summary": summary,
+            "findings_count": len(actionable),
+            "critical_count": len(critical),
+            "pending_approvals": pending_approvals,
+            "guardrail_blocks": 0,
+            "llm_cost_usd": 0.0,
+            "warehouse_bytes_billed": 0,
+            "warehouse_cost_usd": 0.0,
+            "items": items,
+        }
+
+
 def _deterministic_fallback_summary(prompt: str) -> str:
     """Grounded summary used ONLY when `CompiledFlow` reports `llm_fallback is True`."""
     records = db.list_records(limit=20)
@@ -188,5 +248,6 @@ def invoke(state: Dict[str, Any], config: Optional[Dict[str, Any]] = None) -> Di
 app.invoke = invoke
 app.get_state = get_state
 app.execute_action = execute_action
+app.run_sweep = run_sweep
 app.list_threads = memory.list_threads
 app.get_thread_history = memory.get_thread_history

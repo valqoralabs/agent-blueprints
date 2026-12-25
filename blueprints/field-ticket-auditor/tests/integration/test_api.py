@@ -179,3 +179,37 @@ def test_full_api_contract_and_workflow_persistence(server_ctx) -> None:
     services = {s["service"] for s in otel["spans"]}
     assert "agent" in services
     assert "mcp-server" in services
+
+
+def test_sweep_endpoint_auth_and_domain_receipt(server_ctx) -> None:
+    base_url, token, _ = server_ctx
+
+    with pytest.raises(urllib.error.HTTPError) as unauth:
+        _http_json(f"{base_url}/api/sweep", method="POST", body={})
+    assert unauth.value.code == 401
+
+    status, receipt = _http_json(f"{base_url}/api/sweep", method="POST", token=token, body={})
+    assert status == 200
+    assert receipt["status"] == "ok"
+    assert "Field ticket audit:" in receipt["headline"]
+    assert "$" in receipt["headline"]
+    assert receipt["findings_count"] > 0
+    assert receipt["critical_count"] > 0
+    assert receipt["pending_approvals"] == 6
+    assert receipt["llm_cost_usd"] == 0.0
+    assert receipt["warehouse_bytes_billed"] == 0
+    assert receipt["warehouse_cost_usd"] == 0.0
+    assert len(receipt["items"]) > 0
+    assert set(receipt.keys()) == {
+        "status",
+        "headline",
+        "summary",
+        "findings_count",
+        "critical_count",
+        "pending_approvals",
+        "guardrail_blocks",
+        "llm_cost_usd",
+        "warehouse_bytes_billed",
+        "warehouse_cost_usd",
+        "items",
+    }

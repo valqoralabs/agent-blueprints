@@ -90,6 +90,74 @@ def execute_action(payload: Dict[str, Any]) -> Dict[str, Any]:
         return res
 
 
+def run_sweep(ctx: Any = None) -> Dict[str, Any]:
+    """Run a deterministic 0-LLM 3-way PO/GRN/Invoice variance sweep for `POST /api/sweep`."""
+    _ = ctx
+    with span("app.run_sweep", service="agent", kind="SERVER"):
+        state = get_state()
+        records = state.get("records") or []
+        pending_statuses = {"flagged", "open", "revision_requested"}
+        active_records = [
+            r for r in records if str(r.get("status") or "").lower() not in ("approved", "resolved")
+        ]
+        actionable = [r for r in active_records if str(r.get("severity") or "").lower() in ("critical", "warning")]
+        critical = [r for r in actionable if str(r.get("severity") or "").lower() == "critical"]
+        pending_approvals = sum(
+            1 for r in records if str(r.get("status") or "").lower() in pending_statuses
+        )
+        total_billed = round(sum(float(r.get("billed_usd") or 0.0) for r in records), 2)
+        flagged_variance = round(sum(max(0.0, float(r.get("variance_usd") or 0.0)) for r in active_records), 2)
+
+        items = [
+            {
+                "id": str(r.get("id") or f"INV-{idx:03d}"),
+                "severity": str(r.get("severity") or "warning").lower(),
+                "title": (
+                    f"{r.get('id')} · {r.get('vendor') or 'Vendor'} "
+                    f"(${float(r.get('variance_usd') or 0.0):,.2f} variance)"
+                ),
+                "detail": (
+                    f"Billed ${float(r.get('billed_usd') or 0.0):,.2f} vs expected "
+                    f"${float(r.get('expected_usd') or 0.0):,.2f} · "
+                    f"{r.get('rule_detail') or ''} · Route: {r.get('approval_tier') or 'Finance'}."
+                ).strip(),
+                "action_required": str(r.get("status") or "").lower() in pending_statuses,
+            }
+            for idx, r in enumerate(actionable[:10], start=1)
+        ]
+        if actionable:
+            headline = (
+                f"AP audit: ${flagged_variance:,.2f} flagged variance across {len(actionable)} invoice(s) "
+                f"({len(critical)} critical), {pending_approvals} pending sign-off"
+            )
+            summary = (
+                f"Deterministic 3-way PO/GRN/Invoice sweep audited {len(records)} invoice(s) "
+                f"(${total_billed:,.2f} billed) with 0 LLM calls. Flagged {len(actionable)} exception(s) "
+                f"({len(critical)} critical) totaling ${flagged_variance:,.2f} variance, with "
+                f"{pending_approvals} invoice(s) pending approval."
+            )
+        else:
+            headline = f"AP audit: All {len(records)} invoice(s) matched (${total_billed:,.2f} billed)"
+            summary = (
+                f"Deterministic 3-way PO/GRN/Invoice sweep audited {len(records)} invoice(s) "
+                f"(${total_billed:,.2f} billed) with 0 LLM calls. No unapproved variances remain "
+                f"({pending_approvals} pending approval(s))."
+            )
+        return {
+            "status": "ok",
+            "headline": headline,
+            "summary": summary,
+            "findings_count": len(actionable),
+            "critical_count": len(critical),
+            "pending_approvals": pending_approvals,
+            "guardrail_blocks": 0,
+            "llm_cost_usd": 0.0,
+            "warehouse_bytes_billed": 0,
+            "warehouse_cost_usd": 0.0,
+            "items": items,
+        }
+
+
 def _deterministic_fallback_summary(prompt: str) -> str:
     """Grounded summary used ONLY when `CompiledFlow` reports `llm_fallback is True`."""
     records = db.list_records(limit=20)
@@ -188,5 +256,6 @@ def invoke(state: Dict[str, Any], config: Optional[Dict[str, Any]] = None) -> Di
 app.invoke = invoke
 app.get_state = get_state
 app.execute_action = execute_action
+app.run_sweep = run_sweep
 app.list_threads = memory.list_threads
 app.get_thread_history = memory.get_thread_history

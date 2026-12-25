@@ -135,6 +135,7 @@ from valqora.memory import AgentCheckpointer
 - `app.invoke(state, config=None)` (`POST /ask`): save `_orig_invoke = app.invoke` first, forward `thread_id` (`config={"configurable": {"thread_id": ...}}` or `state["thread_id"]`), and only return deterministic fallback text when `result.get("llm_fallback") is True`.
 - `app.get_state()` or `app.get_state(ctx: RequestContext)` (`GET /api/state`): `ctx` is optional.
 - `app.execute_action(payload)` or `app.execute_action(payload, ctx: RequestContext)` (`POST /api/action`): `ctx` is optional.
+- `app.run_sweep()` / `app.run_sweep(ctx: RequestContext)` or `@app.sweep` (`POST /api/sweep`): returns the canonical deterministic sweep receipt (`status`, `headline`, `summary`, `findings_count`, `critical_count`, `pending_approvals`, `guardrail_blocks`, `llm_cost_usd`, `warehouse_bytes_billed`, `warehouse_cost_usd`, `items[]`) with zero fabricated costs.
 - Thread inspection: `app.list_threads` (`GET /api/threads`) and `app.get_thread_history` (`GET /api/threads/<id>`).
 
 ### Custom `/api/*` Endpoints (`@app.route` & `register_route`)
@@ -215,6 +216,8 @@ VALQORA_ENTRYPOINT=agent.py:app VALQORA_API_KEY=dev-key python3 -m valqora.serve
 - **Real Judge & Calibration Telemetry:**
   - Emit structured OTel spans (`valqora.judge.review`, `valqora.eval.calibration`) via `record_judge_span(verdict, raw_confidence, adjusted_confidence, ...)` and `record_calibration_outcome(action_id, predicted_value, actual_value, ...)`.
   - `get_calibration_summary()` returns live aggregates; default `CompiledFlow.get_state()` is domain-neutral and includes live `calibration`.
-- **Durable Cron/Timezone Schedules:**
+- **Durable Cron/Timezone Schedules (`POST /api/sweep`):**
   - `POST /api/v1/schedules` supports 5-field `cron_expr`, IANA `timezone`, and `target_path` (default `/api/sweep`, automatic fallback to `/ask` on `404`/`405`).
+  - `POST /api/sweep` enforces fail-closed Bearer auth (`401` when missing/invalid) and returns the canonical receipt schema:
+    `{"status":"ok","headline":"...","summary":"...","findings_count":0,"critical_count":0,"pending_approvals":0,"guardrail_blocks":0,"llm_cost_usd":0.0,"warehouse_bytes_billed":0,"warehouse_cost_usd":0.0,"items":[{"id":"ITEM-001","severity":"critical","title":"...","detail":"...","action_required":true}]}`.
   - Inspect execution history via `GET /api/v1/schedules/{agent}/runs`.

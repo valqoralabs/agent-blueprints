@@ -112,6 +112,92 @@ def execute_action(payload: Dict[str, Any], ctx: Optional[RequestContext] = None
         return res
 
 
+def run_sweep(ctx: Any = None) -> Dict[str, Any]:
+    """Run a deterministic 0-LLM MSA rate-sheet & AFE cap audit sweep for `POST /api/sweep`."""
+    _ = ctx
+    with span("app.run_sweep", service="agent", kind="SERVER"):
+        state = get_state()
+        tickets = state.get("tickets") or []
+        findings = state.get("findings") or []
+        afe_budgets = state.get("afe_budgets") or []
+        pending_statuses = {"open", "flagged", "revision_requested"}
+
+        flagged_tickets = [t for t in tickets if not t.get("clean_pass")]
+        pending_approvals = sum(
+            1 for t in tickets if str(t.get("workflow_status") or "").lower() in pending_statuses
+        )
+        critical_findings = sum(1 for f in findings if str(f.get("severity") or "").lower() == "critical")
+        total_billed = round(sum(float(t.get("billed_usd") or 0.0) for t in tickets), 2)
+        flagged_variance = round(
+            sum(float(t.get("variance_usd") or 0.0) for t in tickets if float(t.get("variance_usd") or 0.0) > 0),
+            2,
+        )
+        breach_afes = [a for a in afe_budgets if str(a.get("status") or "").lower() == "breach"]
+
+        sev_rank = {"critical": 2, "warning": 1, "ok": 0}
+        ordered_tickets = sorted(
+            flagged_tickets,
+            key=lambda t: (
+                -sev_rank.get(str(t.get("severity") or "ok").lower(), 0),
+                -float(t.get("variance_usd") or 0.0),
+                str(t.get("ticket_id") or ""),
+            ),
+        )
+        items = [
+            {
+                "id": str(t.get("ticket_id") or f"FT-{idx:03d}"),
+                "severity": str(t.get("severity") or "warning").lower(),
+                "title": (
+                    f"{t.get('ticket_id')} · {t.get('vendor_name') or 'Vendor'} on {t.get('well_name') or 'Well'} "
+                    f"(+${float(t.get('variance_usd') or 0.0):,.2f})"
+                ),
+                "detail": (
+                    f"Billed ${float(t.get('billed_usd') or 0.0):,.2f} vs MSA "
+                    f"${float(t.get('contract_usd') or 0.0):,.2f} · "
+                    f"Flags: {', '.join(t.get('anomaly_codes') or []) or 'REVIEW'}."
+                ),
+                "action_required": str(t.get("workflow_status") or "").lower() in pending_statuses,
+            }
+            for idx, t in enumerate(ordered_tickets[:10], start=1)
+        ]
+        if findings:
+            afe_note = (
+                f" {len(breach_afes)} AFE budget cap(s) breached ({', '.join(str(a.get('afe_id')) for a in breach_afes)})."
+                if breach_afes else ""
+            )
+            headline = (
+                f"Field ticket audit: ${flagged_variance:,.2f} flagged variance across "
+                f"{len(flagged_tickets)} ticket(s), {len(breach_afes)} AFE breach(es), "
+                f"{pending_approvals} pending"
+            )
+            summary = (
+                f"Deterministic MSA and AFE sweep audited {len(tickets)} field ticket(s) "
+                f"(${total_billed:,.2f} billed) with 0 LLM calls. Recorded {len(findings)} finding(s) "
+                f"({critical_findings} critical) across {len(flagged_tickets)} flagged ticket(s) totaling "
+                f"${flagged_variance:,.2f} variance, with {pending_approvals} pending sign-off.{afe_note}"
+            )
+        else:
+            headline = f"Field ticket audit: All {len(tickets)} ticket(s) clean (${total_billed:,.2f} billed)"
+            summary = (
+                f"Deterministic MSA and AFE sweep audited {len(tickets)} field ticket(s) "
+                f"(${total_billed:,.2f} billed) with 0 LLM calls. No rate overcharges, duplicates, "
+                f"or AFE cap breaches detected ({pending_approvals} pending sign-off)."
+            )
+        return {
+            "status": "ok",
+            "headline": headline,
+            "summary": summary,
+            "findings_count": len(findings),
+            "critical_count": critical_findings,
+            "pending_approvals": pending_approvals,
+            "guardrail_blocks": 0,
+            "llm_cost_usd": 0.0,
+            "warehouse_bytes_billed": 0,
+            "warehouse_cost_usd": 0.0,
+            "items": items,
+        }
+
+
 @app.route("/api/tickets", methods=("GET",))
 def handle_list_tickets(ctx: RequestContext):
     tickets = db.list_tickets(limit=cfg.data.max_rows)
@@ -279,5 +365,6 @@ def invoke(state: Dict[str, Any], config: Optional[Dict[str, Any]] = None) -> Di
 app.invoke = invoke
 app.get_state = get_state
 app.execute_action = execute_action
+app.run_sweep = run_sweep
 app.list_threads = memory.list_threads
 app.get_thread_history = memory.get_thread_history

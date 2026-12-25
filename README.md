@@ -54,7 +54,7 @@ cd blueprints/customer-support-triage/ui && npm install && npm run build
 
 1. Open **[build.valqoralabs.com](https://build.valqoralabs.com)** and click **+ New / Import Agent**.
 2. Choose **Generic Starter** (`template/`) for a blank canvas, or select a card under **Specialized Blueprints** (`customer-support-triage`, `invoice-approval-auditor`, or `field-ticket-auditor`).
-3. Studio imports only the blueprint's `subdir`, builds the Workbench UI, initializes SQLite state, and wires `POST /ask`, `GET /api/state`, `POST /api/action`, and `GET /healthz`.
+3. Studio imports only the blueprint's `subdir`, builds the Workbench UI, initializes SQLite state, and wires `POST /ask`, `GET /api/state`, `POST /api/action`, `POST /api/sweep`, and `GET /healthz`.
 
 ## Air-Gapped / Self-Hosted Mirroring
 
