@@ -169,7 +169,7 @@ export const App: React.FC = () => {
           {activeTab === 'queue' && (
             <>
               <KpiStrip kpis={state.kpis} />
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start pb-20">
                 <div className="lg:col-span-4 min-w-0">
                   <TicketQueue
                     tickets={filteredTickets}
