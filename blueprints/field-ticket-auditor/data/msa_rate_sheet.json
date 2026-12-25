@@ -1,0 +1,202 @@
+{
+  "currency": "USD",
+  "effective_year": 2026,
+  "vendors": [
+    {
+      "vendor_id": "VND-PWS",
+      "vendor_name": "Permian Well Services LLC",
+      "msa_number": "MSA-2026-014",
+      "effective_from": "2026-01-01",
+      "effective_to": "2026-12-31",
+      "rates": [
+        {
+          "rate_code": "RIG-WRK-01",
+          "description": "Workover Rig (500HP) Operating Rate",
+          "category": "rig_crew",
+          "unit": "hr",
+          "contract_rate_usd": 950.0,
+          "max_ot_multiplier": 1.5,
+          "flat_cap_usd": null,
+          "clause_ref": "MSA-014 §4.1"
+        },
+        {
+          "rate_code": "CRW-TRK-02",
+          "description": "4-Man Pulling Crew & Utility Truck",
+          "category": "rig_crew",
+          "unit": "hr",
+          "contract_rate_usd": 145.0,
+          "max_ot_multiplier": 1.5,
+          "flat_cap_usd": null,
+          "clause_ref": "MSA-014 §4.3"
+        },
+        {
+          "rate_code": "SUP-FLD-03",
+          "description": "Wellsite Toolpusher / Supervisor",
+          "category": "rig_crew",
+          "unit": "hr",
+          "contract_rate_usd": 185.0,
+          "max_ot_multiplier": 1.5,
+          "flat_cap_usd": null,
+          "clause_ref": "MSA-014 §4.4"
+        },
+        {
+          "rate_code": "MOB-RIG-01",
+          "description": "Rig Mobilization & Demobilization (Flat Cap)",
+          "category": "mobilization",
+          "unit": "job",
+          "contract_rate_usd": 11500.0,
+          "max_ot_multiplier": 1.0,
+          "flat_cap_usd": 11500.0,
+          "clause_ref": "MSA-014 §6.2"
+        },
+        {
+          "rate_code": "EQ-STB-02",
+          "description": "High-Pressure Manifold & Iron Standby",
+          "category": "equipment_standby",
+          "unit": "day",
+          "contract_rate_usd": 1850.0,
+          "max_ot_multiplier": 1.0,
+          "flat_cap_usd": null,
+          "clause_ref": "MSA-014 §5.1"
+        }
+      ]
+    },
+    {
+      "vendor_id": "VND-RBR",
+      "vendor_name": "Red Basin Rig & Rental Inc.",
+      "msa_number": "MSA-2026-029",
+      "effective_from": "2026-01-01",
+      "effective_to": "2026-12-31",
+      "rates": [
+        {
+          "rate_code": "EQ-BOP-01",
+          "description": "10K BOP Stack Rental & Test",
+          "category": "equipment_rental",
+          "unit": "day",
+          "contract_rate_usd": 2400.0,
+          "max_ot_multiplier": 1.0,
+          "flat_cap_usd": null,
+          "clause_ref": "MSA-029 §3.2"
+        },
+        {
+          "rate_code": "EQ-STB-02",
+          "description": "Frac Iron / High-Pressure Manifold Standby",
+          "category": "equipment_standby",
+          "unit": "day",
+          "contract_rate_usd": 1600.0,
+          "max_ot_multiplier": 1.0,
+          "flat_cap_usd": null,
+          "clause_ref": "MSA-029 §5.4"
+        },
+        {
+          "rate_code": "EQ-LGT-04",
+          "description": "Light Tower & Generator Package",
+          "category": "equipment_rental",
+          "unit": "day",
+          "contract_rate_usd": 420.0,
+          "max_ot_multiplier": 1.0,
+          "flat_cap_usd": null,
+          "clause_ref": "MSA-029 §3.6"
+        },
+        {
+          "rate_code": "MOB-EQ-02",
+          "description": "Rental Equipment Haul & Set Cap",
+          "category": "mobilization",
+          "unit": "job",
+          "contract_rate_usd": 4200.0,
+          "max_ot_multiplier": 1.0,
+          "flat_cap_usd": 4200.0,
+          "clause_ref": "MSA-029 §6.1"
+        }
+      ]
+    },
+    {
+      "vendor_id": "VND-HPW",
+      "vendor_name": "High Plains Wireline Corp.",
+      "msa_number": "MSA-2026-037",
+      "effective_from": "2026-02-01",
+      "effective_to": "2027-01-31",
+      "rates": [
+        {
+          "rate_code": "WL-LOG-01",
+          "description": "Open/Cased-Hole Logging Truck Setup",
+          "category": "wireline",
+          "unit": "job",
+          "contract_rate_usd": 4200.0,
+          "max_ot_multiplier": 1.0,
+          "flat_cap_usd": null,
+          "clause_ref": "MSA-037 §2.1"
+        },
+        {
+          "rate_code": "WL-CBL-02",
+          "description": "Cement Bond Log Run (per 1,000 ft)",
+          "category": "wireline",
+          "unit": "kft",
+          "contract_rate_usd": 680.0,
+          "max_ot_multiplier": 1.0,
+          "flat_cap_usd": null,
+          "clause_ref": "MSA-037 §2.4"
+        },
+        {
+          "rate_code": "WL-MIL-03",
+          "description": "Wireline Crew Mileage",
+          "category": "wireline",
+          "unit": "mi",
+          "contract_rate_usd": 4.5,
+          "max_ot_multiplier": 1.0,
+          "flat_cap_usd": null,
+          "clause_ref": "MSA-037 §7.1"
+        },
+        {
+          "rate_code": "WL-ENG-04",
+          "description": "Field Logging Engineer Overtime",
+          "category": "wireline",
+          "unit": "hr",
+          "contract_rate_usd": 210.0,
+          "max_ot_multiplier": 1.5,
+          "flat_cap_usd": null,
+          "clause_ref": "MSA-037 §4.2"
+        }
+      ]
+    },
+    {
+      "vendor_id": "VND-CHF",
+      "vendor_name": "Canyon Haulers & Fluids Co.",
+      "msa_number": "MSA-2026-044",
+      "effective_from": "2026-01-15",
+      "effective_to": "2027-01-14",
+      "rates": [
+        {
+          "rate_code": "HL-WTR-01",
+          "description": "Produced Water Vacuum Truck",
+          "category": "hauling",
+          "unit": "hr",
+          "contract_rate_usd": 135.0,
+          "max_ot_multiplier": 1.5,
+          "flat_cap_usd": null,
+          "clause_ref": "MSA-044 §3.1"
+        },
+        {
+          "rate_code": "HL-DSP-02",
+          "description": "SWD Disposal Fee (per bbl)",
+          "category": "hauling",
+          "unit": "bbl",
+          "contract_rate_usd": 1.85,
+          "max_ot_multiplier": 1.0,
+          "flat_cap_usd": null,
+          "clause_ref": "MSA-044 §3.5"
+        },
+        {
+          "rate_code": "FAC-VLV-01",
+          "description": "Valve Torque & Hydro-Test Crew",
+          "category": "facility",
+          "unit": "hr",
+          "contract_rate_usd": 165.0,
+          "max_ot_multiplier": 1.5,
+          "flat_cap_usd": null,
+          "clause_ref": "MSA-044 §4.2"
+        }
+      ]
+    }
+  ]
+}

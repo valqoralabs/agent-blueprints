@@ -1,0 +1,205 @@
+[
+  {
+    "id": "INV-2026-8802",
+    "title": "Northstar Advisory Partners — Q2 Security Assessment",
+    "vendor": "Northstar Advisory Partners",
+    "po_number": "",
+    "grn_number": "",
+    "category": "Advisory",
+    "owner": "ap-review@example.com",
+    "invoice_date": "2026-06-03",
+    "due_date": "2026-07-03",
+    "period": "2026-06",
+    "external_ref": "NS-Q2-8802",
+    "billed_usd": 4200.0,
+    "threshold": 2500.0,
+    "status": "flagged",
+    "summary": "Missing purchase order reference and exceeds $2,500 finance sign-off threshold.",
+    "line_items": [
+      { "sku": "ADV-SEC-Q2", "description": "Quarterly advisory retainer", "qty_invoiced": 1, "unit_price_usd": 4200.0 }
+    ]
+  },
+  {
+    "id": "INV-2026-8803",
+    "title": "Apex Logistics Group — June Freight Loads",
+    "vendor": "Apex Logistics Group",
+    "po_number": "PO-4418",
+    "grn_number": "GRN-7702",
+    "category": "Logistics",
+    "owner": "ap-review@example.com",
+    "invoice_date": "2026-06-06",
+    "due_date": "2026-07-06",
+    "period": "2026-06",
+    "external_ref": "APX-66041",
+    "billed_usd": 2750.0,
+    "threshold": 2500.0,
+    "status": "flagged",
+    "summary": "Freight unit price ($575 vs $520 PO) and surcharge ($450 vs $220 PO) exceed 2% rate tolerance.",
+    "line_items": [
+      { "sku": "FRT-LANE-A", "description": "Regional pallet freight (load)", "qty_invoiced": 4, "unit_price_usd": 575.0 },
+      { "sku": "FRT-FSC-01", "description": "Fuel surcharge (flat)", "qty_invoiced": 1, "unit_price_usd": 450.0 }
+    ]
+  },
+  {
+    "id": "INV-2026-8805",
+    "title": "Summit Industrial Supply — Control Valves & Calibration",
+    "vendor": "Summit Industrial Supply",
+    "po_number": "PO-4430",
+    "grn_number": "GRN-7704",
+    "category": "Operations",
+    "owner": "ops-finance@example.com",
+    "invoice_date": "2026-06-10",
+    "due_date": "2026-07-10",
+    "period": "2026-06",
+    "external_ref": "SIS-90412",
+    "billed_usd": 7450.0,
+    "threshold": 2500.0,
+    "status": "flagged",
+    "summary": "3-way match quantity mismatch: billed 4 valves & 10 hrs vs GRN-7704 received 3 valves & 8 hrs.",
+    "line_items": [
+      { "sku": "IND-VALV-4", "description": "Pressure control valve assembly", "qty_invoiced": 4, "unit_price_usd": 1450.0 },
+      { "sku": "IND-INST-1", "description": "On-site calibration service (hr)", "qty_invoiced": 10, "unit_price_usd": 165.0 }
+    ]
+  },
+  {
+    "id": "INV-2026-8806",
+    "title": "Harbor Facilities Co — Quarterly HVAC Service",
+    "vendor": "Harbor Facilities Co",
+    "po_number": "PO-4441",
+    "grn_number": "GRN-7706",
+    "category": "Facilities",
+    "owner": "facilities-ap@example.com",
+    "invoice_date": "2026-06-12",
+    "due_date": "2026-07-12",
+    "period": "2026-06",
+    "external_ref": "HFC-2026-Q2",
+    "billed_usd": 1850.0,
+    "threshold": 2500.0,
+    "status": "flagged",
+    "summary": "Cumulative spend ($2,900 + $1,850 = $4,750) exceeds PO-4441 cap of $4,000.00.",
+    "line_items": [
+      { "sku": "FAC-HVAC-Q", "description": "Quarterly HVAC preventive service", "qty_invoiced": 1, "unit_price_usd": 1850.0 }
+    ]
+  },
+  {
+    "id": "INV-2026-8807",
+    "title": "ClearView Analytics Inc — Annual BI Renewal",
+    "vendor": "ClearView Analytics Inc",
+    "po_number": "PO-4435",
+    "grn_number": "GRN-7705",
+    "category": "Software",
+    "owner": "it-finops@example.com",
+    "invoice_date": "2026-06-10",
+    "due_date": "2026-07-10",
+    "period": "2026-06",
+    "external_ref": "CVA-4435-A",
+    "billed_usd": 11000.0,
+    "threshold": 2500.0,
+    "status": "open",
+    "summary": "3-way match clean, but $11,000.00 exceeds $10,000 CFO approval threshold.",
+    "line_items": [
+      { "sku": "DAT-ENT-YR", "description": "Enterprise BI seat bundle (seat)", "qty_invoiced": 40, "unit_price_usd": 275.0 }
+    ]
+  },
+  {
+    "id": "INV-2026-8808",
+    "title": "Apex Logistics Group — June Freight Loads (Duplicate)",
+    "vendor": "Apex Logistics Group",
+    "po_number": "PO-4418",
+    "grn_number": "GRN-7702",
+    "category": "Logistics",
+    "owner": "ap-review@example.com",
+    "invoice_date": "2026-06-07",
+    "due_date": "2026-07-07",
+    "period": "2026-06",
+    "external_ref": "APX-66041-DUP",
+    "billed_usd": 2750.0,
+    "threshold": 2500.0,
+    "status": "flagged",
+    "summary": "Potential duplicate billing: same vendor, PO-4418, period, and $2,750.00 total as INV-2026-8803.",
+    "line_items": [
+      { "sku": "FRT-LANE-A", "description": "Regional pallet freight (load)", "qty_invoiced": 4, "unit_price_usd": 575.0 },
+      { "sku": "FRT-FSC-01", "description": "Fuel surcharge (flat)", "qty_invoiced": 1, "unit_price_usd": 450.0 }
+    ]
+  },
+  {
+    "id": "INV-2026-8801",
+    "title": "CloudScale Hosting Ltd — Compute Reservation",
+    "vendor": "CloudScale Hosting Ltd",
+    "po_number": "PO-4410",
+    "grn_number": "GRN-7701",
+    "category": "Infrastructure",
+    "owner": "cloud-finops@example.com",
+    "invoice_date": "2026-06-03",
+    "due_date": "2026-07-03",
+    "period": "2026-06",
+    "external_ref": "CSH-2026-0603",
+    "billed_usd": 840.0,
+    "threshold": 2500.0,
+    "status": "approved",
+    "summary": "Clean 3-way match against PO-4410 & GRN-7701; within $2,500 auto-clear limit.",
+    "line_items": [
+      { "sku": "CLD-RSV-01", "description": "Reserved Compute Nodes (month)", "qty_invoiced": 4, "unit_price_usd": 210.0 }
+    ]
+  },
+  {
+    "id": "INV-2026-8804",
+    "title": "Meridian Security Labs — TLS Certificates",
+    "vendor": "Meridian Security Labs",
+    "po_number": "PO-4422",
+    "grn_number": "GRN-7703",
+    "category": "Security",
+    "owner": "sec-ops@example.com",
+    "invoice_date": "2026-06-06",
+    "due_date": "2026-07-06",
+    "period": "2026-06",
+    "external_ref": "MSL-8840",
+    "billed_usd": 1200.0,
+    "threshold": 2500.0,
+    "status": "open",
+    "summary": "Clean 3-way match against PO-4422 & GRN-7703; ready for auto-clear approval.",
+    "line_items": [
+      { "sku": "SEC-TLS-01", "description": "Annual TLS wildcard certificate", "qty_invoiced": 2, "unit_price_usd": 600.0 }
+    ]
+  },
+  {
+    "id": "INV-2026-8809",
+    "title": "CloudScale Hosting Ltd — May Compute Reservation",
+    "vendor": "CloudScale Hosting Ltd",
+    "po_number": "PO-4410",
+    "grn_number": "GRN-7701",
+    "category": "Infrastructure",
+    "owner": "cloud-finops@example.com",
+    "invoice_date": "2026-05-03",
+    "due_date": "2026-06-03",
+    "period": "2026-05",
+    "external_ref": "CSH-2026-0503",
+    "billed_usd": 840.0,
+    "threshold": 2500.0,
+    "status": "approved",
+    "summary": "Prior period compute invoice matched and cleared cleanly.",
+    "line_items": [
+      { "sku": "CLD-RSV-01", "description": "Reserved Compute Nodes (month)", "qty_invoiced": 4, "unit_price_usd": 210.0 }
+    ]
+  },
+  {
+    "id": "INV-2026-8810",
+    "title": "Meridian Security Labs — Certificate Renewal Check",
+    "vendor": "Meridian Security Labs",
+    "po_number": "PO-4422",
+    "grn_number": "GRN-7703",
+    "category": "Security",
+    "owner": "sec-ops@example.com",
+    "invoice_date": "2026-05-08",
+    "due_date": "2026-06-08",
+    "period": "2026-05",
+    "external_ref": "MSL-8801",
+    "billed_usd": 600.0,
+    "threshold": 2500.0,
+    "status": "approved",
+    "summary": "Single wildcard certificate renewal matched PO-4422 and approved.",
+    "line_items": [
+      { "sku": "SEC-TLS-01", "description": "Annual TLS wildcard certificate", "qty_invoiced": 1, "unit_price_usd": 600.0 }
+    ]
+  }
+]

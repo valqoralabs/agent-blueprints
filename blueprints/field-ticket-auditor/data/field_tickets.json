@@ -1,0 +1,405 @@
+{
+  "currency": "USD",
+  "tickets": [
+    {
+      "ticket_id": "FT-2026-8801",
+      "vendor_id": "VND-PWS",
+      "vendor_name": "Permian Well Services LLC",
+      "msa_number": "MSA-2026-014",
+      "afe_id": "AFE-2026-410",
+      "po_number": "PO-88410",
+      "well_name": "Falcon 14-2H",
+      "service_date": "2026-11-16",
+      "submitted_at": "2026-11-17T14:20:00Z",
+      "field_signer": "J. Morales (Lease Operator)",
+      "work_summary": "Pulled parted sucker-rod string, dressed tubing collar, and reset pump intake.",
+      "workflow_status": "flagged",
+      "line_items": [
+        {
+          "line_no": 1,
+          "rate_code": "RIG-WRK-01",
+          "description": "Workover Rig (500HP) Operating Rate",
+          "qty": 12.0,
+          "unit": "hr",
+          "multiplier": 1.0,
+          "billed_rate_usd": 1125.0,
+          "ot_preapproved": false
+        },
+        {
+          "line_no": 2,
+          "rate_code": "CRW-TRK-02",
+          "description": "4-Man Pulling Crew & Utility Truck",
+          "qty": 12.0,
+          "unit": "hr",
+          "multiplier": 1.0,
+          "billed_rate_usd": 185.0,
+          "ot_preapproved": false
+        },
+        {
+          "line_no": 3,
+          "rate_code": "SUP-FLD-03",
+          "description": "Wellsite Toolpusher / Supervisor",
+          "qty": 10.0,
+          "unit": "hr",
+          "multiplier": 1.0,
+          "billed_rate_usd": 185.0,
+          "ot_preapproved": false
+        }
+      ]
+    },
+    {
+      "ticket_id": "FT-2026-8802",
+      "vendor_id": "VND-RBR",
+      "vendor_name": "Red Basin Rig & Rental Inc.",
+      "msa_number": "MSA-2026-029",
+      "afe_id": "AFE-2026-410",
+      "po_number": "PO-88410",
+      "well_name": "Falcon 14-2H",
+      "service_date": "2026-11-18",
+      "submitted_at": "2026-11-18T19:05:00Z",
+      "field_signer": "J. Morales (Lease Operator)",
+      "work_summary": "High-pressure manifold standby during wellhead pressure test and dual light-tower coverage.",
+      "workflow_status": "open",
+      "line_items": [
+        {
+          "line_no": 1,
+          "rate_code": "EQ-STB-02",
+          "description": "Frac Iron / High-Pressure Manifold Standby",
+          "qty": 2.0,
+          "unit": "day",
+          "multiplier": 1.0,
+          "billed_rate_usd": 1600.0,
+          "ot_preapproved": false
+        },
+        {
+          "line_no": 2,
+          "rate_code": "EQ-LGT-04",
+          "description": "Light Tower & Generator Package",
+          "qty": 2.0,
+          "unit": "day",
+          "multiplier": 1.0,
+          "billed_rate_usd": 420.0,
+          "ot_preapproved": false
+        }
+      ]
+    },
+    {
+      "ticket_id": "FT-2026-8803",
+      "vendor_id": "VND-RBR",
+      "vendor_name": "Red Basin Rig & Rental Inc.",
+      "msa_number": "MSA-2026-029",
+      "afe_id": "AFE-2026-410",
+      "po_number": "PO-88410",
+      "well_name": "Falcon 14-2H",
+      "service_date": "2026-11-18",
+      "submitted_at": "2026-11-19T08:42:00Z",
+      "field_signer": "Pending Night Shift Verification",
+      "work_summary": "Supplemental standby charge submitted separately for manifold package on pad Falcon 14-2H.",
+      "workflow_status": "flagged",
+      "line_items": [
+        {
+          "line_no": 1,
+          "rate_code": "EQ-STB-02",
+          "description": "Frac Iron / High-Pressure Manifold Standby",
+          "qty": 2.0,
+          "unit": "day",
+          "multiplier": 1.0,
+          "billed_rate_usd": 1600.0,
+          "ot_preapproved": false
+        },
+        {
+          "line_no": 2,
+          "rate_code": "EQ-LGT-04",
+          "description": "Light Tower & Generator Package",
+          "qty": 1.0,
+          "unit": "day",
+          "multiplier": 1.0,
+          "billed_rate_usd": 420.0,
+          "ot_preapproved": false
+        }
+      ]
+    },
+    {
+      "ticket_id": "FT-2026-8804",
+      "vendor_id": "VND-PWS",
+      "vendor_name": "Permian Well Services LLC",
+      "msa_number": "MSA-2026-014",
+      "afe_id": "AFE-2026-410",
+      "po_number": "PO-88410",
+      "well_name": "Falcon 14-2H",
+      "service_date": "2026-11-19",
+      "submitted_at": "2026-11-20T09:15:00Z",
+      "field_signer": "R. Patel (Wellsite Supervisor)",
+      "work_summary": "Extended shift running replacement tubing string with 2.0x weekend/after-hours multiplier claimed.",
+      "workflow_status": "flagged",
+      "line_items": [
+        {
+          "line_no": 1,
+          "rate_code": "RIG-WRK-01",
+          "description": "Workover Rig (500HP) Operating Rate",
+          "qty": 8.0,
+          "unit": "hr",
+          "multiplier": 1.0,
+          "billed_rate_usd": 950.0,
+          "ot_preapproved": false
+        },
+        {
+          "line_no": 2,
+          "rate_code": "CRW-TRK-02",
+          "description": "4-Man Pulling Crew & Utility Truck (OT)",
+          "qty": 10.0,
+          "unit": "hr",
+          "multiplier": 2.0,
+          "billed_rate_usd": 145.0,
+          "ot_preapproved": false
+        },
+        {
+          "line_no": 3,
+          "rate_code": "SUP-FLD-03",
+          "description": "Wellsite Toolpusher / Supervisor (OT)",
+          "qty": 10.0,
+          "unit": "hr",
+          "multiplier": 2.0,
+          "billed_rate_usd": 185.0,
+          "ot_preapproved": false
+        }
+      ]
+    },
+    {
+      "ticket_id": "FT-2026-8805",
+      "vendor_id": "VND-HPW",
+      "vendor_name": "High Plains Wireline Corp.",
+      "msa_number": "MSA-2026-037",
+      "afe_id": "AFE-2026-425",
+      "po_number": "PO-88425",
+      "well_name": "Mesa Verde 07-1H",
+      "service_date": "2026-11-20",
+      "submitted_at": "2026-11-20T21:10:00Z",
+      "field_signer": "T. Nguyen (Completions Eng.)",
+      "work_summary": "Cased-hole evaluation setup, 8,000 ft bond log sweep, and crew mobilization mileage.",
+      "workflow_status": "flagged",
+      "line_items": [
+        {
+          "line_no": 1,
+          "rate_code": "WL-LOG-01",
+          "description": "Open/Cased-Hole Logging Truck Setup",
+          "qty": 1.0,
+          "unit": "job",
+          "multiplier": 1.0,
+          "billed_rate_usd": 4850.0,
+          "ot_preapproved": false
+        },
+        {
+          "line_no": 2,
+          "rate_code": "WL-CBL-02",
+          "description": "Cement Bond Log Run (per 1,000 ft)",
+          "qty": 8.0,
+          "unit": "kft",
+          "multiplier": 1.0,
+          "billed_rate_usd": 680.0,
+          "ot_preapproved": false
+        },
+        {
+          "line_no": 3,
+          "rate_code": "WL-MIL-03",
+          "description": "Wireline Crew Mileage",
+          "qty": 240.0,
+          "unit": "mi",
+          "multiplier": 1.0,
+          "billed_rate_usd": 5.75,
+          "ot_preapproved": false
+        }
+      ]
+    },
+    {
+      "ticket_id": "FT-2026-8806",
+      "vendor_id": "VND-PWS",
+      "vendor_name": "Permian Well Services LLC",
+      "msa_number": "MSA-2026-014",
+      "afe_id": "AFE-2026-438",
+      "po_number": "PO-88438",
+      "well_name": "Caliche Creek 22-4H",
+      "service_date": "2026-11-21",
+      "submitted_at": "2026-11-21T18:30:00Z",
+      "field_signer": "K. Brooks (Drilling Foreman)",
+      "work_summary": "Heavy rig move onto Caliche Creek pad plus initial rig-up operating hours.",
+      "workflow_status": "flagged",
+      "line_items": [
+        {
+          "line_no": 1,
+          "rate_code": "MOB-RIG-01",
+          "description": "Rig Mobilization & Demobilization (Heavy Haul)",
+          "qty": 1.0,
+          "unit": "job",
+          "multiplier": 1.0,
+          "billed_rate_usd": 14800.0,
+          "ot_preapproved": false
+        },
+        {
+          "line_no": 2,
+          "rate_code": "RIG-WRK-01",
+          "description": "Workover Rig (500HP) Rig-Up Rate",
+          "qty": 6.0,
+          "unit": "hr",
+          "multiplier": 1.0,
+          "billed_rate_usd": 950.0,
+          "ot_preapproved": false
+        }
+      ]
+    },
+    {
+      "ticket_id": "FT-2026-8807",
+      "vendor_id": "VND-RBR",
+      "vendor_name": "Red Basin Rig & Rental Inc.",
+      "msa_number": "MSA-2026-029",
+      "afe_id": "AFE-2026-438",
+      "po_number": "PO-88438",
+      "well_name": "Caliche Creek 22-4H",
+      "service_date": "2026-11-22",
+      "submitted_at": "2026-11-22T17:45:00Z",
+      "field_signer": "K. Brooks (Drilling Foreman)",
+      "work_summary": "10K BOP stack rental and perimeter lighting package; unit rates match MSA schedule.",
+      "workflow_status": "flagged",
+      "line_items": [
+        {
+          "line_no": 1,
+          "rate_code": "EQ-BOP-01",
+          "description": "10K BOP Stack Rental & Test",
+          "qty": 4.0,
+          "unit": "day",
+          "multiplier": 1.0,
+          "billed_rate_usd": 2400.0,
+          "ot_preapproved": false
+        },
+        {
+          "line_no": 2,
+          "rate_code": "EQ-LGT-04",
+          "description": "Light Tower & Generator Package",
+          "qty": 5.0,
+          "unit": "day",
+          "multiplier": 1.0,
+          "billed_rate_usd": 420.0,
+          "ot_preapproved": false
+        }
+      ]
+    },
+    {
+      "ticket_id": "FT-2026-8808",
+      "vendor_id": "VND-HPW",
+      "vendor_name": "High Plains Wireline Corp.",
+      "msa_number": "MSA-2026-037",
+      "afe_id": "AFE-2026-425",
+      "po_number": "PO-88425",
+      "well_name": "Mesa Verde 07-1H",
+      "service_date": "2026-11-22",
+      "submitted_at": "2026-11-23T07:50:00Z",
+      "field_signer": "T. Nguyen (Completions Eng.)",
+      "work_summary": "Follow-up cement bond verification log and standard round-trip mileage.",
+      "workflow_status": "approved",
+      "line_items": [
+        {
+          "line_no": 1,
+          "rate_code": "WL-LOG-01",
+          "description": "Open/Cased-Hole Logging Truck Setup",
+          "qty": 1.0,
+          "unit": "job",
+          "multiplier": 1.0,
+          "billed_rate_usd": 4200.0,
+          "ot_preapproved": false
+        },
+        {
+          "line_no": 2,
+          "rate_code": "WL-CBL-02",
+          "description": "Cement Bond Log Run (per 1,000 ft)",
+          "qty": 6.5,
+          "unit": "kft",
+          "multiplier": 1.0,
+          "billed_rate_usd": 680.0,
+          "ot_preapproved": false
+        },
+        {
+          "line_no": 3,
+          "rate_code": "WL-MIL-03",
+          "description": "Wireline Crew Mileage",
+          "qty": 160.0,
+          "unit": "mi",
+          "multiplier": 1.0,
+          "billed_rate_usd": 4.5,
+          "ot_preapproved": false
+        }
+      ]
+    },
+    {
+      "ticket_id": "FT-2026-8809",
+      "vendor_id": "VND-CHF",
+      "vendor_name": "Canyon Haulers & Fluids Co.",
+      "msa_number": "MSA-2026-044",
+      "afe_id": "AFE-2026-451",
+      "po_number": "PO-88451",
+      "well_name": "Pecos Ridge 09-3H",
+      "service_date": "2026-11-23",
+      "submitted_at": "2026-11-23T20:10:00Z",
+      "field_signer": "M. Delgado (Area Foreman)",
+      "work_summary": "Produced water vacuum hauling and permitted SWD injection disposal.",
+      "workflow_status": "approved",
+      "line_items": [
+        {
+          "line_no": 1,
+          "rate_code": "HL-WTR-01",
+          "description": "Produced Water Vacuum Truck",
+          "qty": 18.0,
+          "unit": "hr",
+          "multiplier": 1.0,
+          "billed_rate_usd": 135.0,
+          "ot_preapproved": false
+        },
+        {
+          "line_no": 2,
+          "rate_code": "HL-DSP-02",
+          "description": "SWD Disposal Fee (per bbl)",
+          "qty": 1400.0,
+          "unit": "bbl",
+          "multiplier": 1.0,
+          "billed_rate_usd": 1.85,
+          "ot_preapproved": false
+        }
+      ]
+    },
+    {
+      "ticket_id": "FT-2026-8810",
+      "vendor_id": "VND-CHF",
+      "vendor_name": "Canyon Haulers & Fluids Co.",
+      "msa_number": "MSA-2026-044",
+      "afe_id": "AFE-2026-451",
+      "po_number": "PO-88451",
+      "well_name": "Pecos Ridge 09-3H",
+      "service_date": "2026-11-24",
+      "submitted_at": "2026-11-24T16:00:00Z",
+      "field_signer": "M. Delgado (Area Foreman)",
+      "work_summary": "Surface facility valve torque verification, hydro-test, and fluid recovery.",
+      "workflow_status": "open",
+      "line_items": [
+        {
+          "line_no": 1,
+          "rate_code": "FAC-VLV-01",
+          "description": "Valve Torque & Hydro-Test Crew",
+          "qty": 16.0,
+          "unit": "hr",
+          "multiplier": 1.0,
+          "billed_rate_usd": 165.0,
+          "ot_preapproved": false
+        },
+        {
+          "line_no": 2,
+          "rate_code": "HL-WTR-01",
+          "description": "Produced Water Vacuum Truck",
+          "qty": 12.0,
+          "unit": "hr",
+          "multiplier": 1.0,
+          "billed_rate_usd": 135.0,
+          "ot_preapproved": false
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "name": "field-ticket-auditor-mcp",
+  "version": "1.0.0",
+  "protocolVersion": "2024-11-05",
+  "description": "Standalone MCP boundary for Field Ticket Auditor deterministic audit rules, MSA rate sheets, AFE budgets, and dispute drafting.",
+  "tools": [
+    { "name": "list_tickets", "permission": "read" },
+    { "name": "get_ticket", "permission": "read" },
+    { "name": "audit_all_tickets", "permission": "read" },
+    { "name": "get_msa_rates", "permission": "read" },
+    { "name": "get_afe_budgets", "permission": "read" },
+    { "name": "draft_dispute_letter", "permission": "read" },
+    { "name": "query_domain_sql", "permission": "read" },
+    { "name": "get_runtime_status", "permission": "read" }
+  ]
+}

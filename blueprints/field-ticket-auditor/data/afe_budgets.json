@@ -1,0 +1,49 @@
+{
+  "currency": "USD",
+  "budgets": [
+    {
+      "afe_id": "AFE-2026-410",
+      "po_number": "PO-88410",
+      "well_name": "Falcon 14-2H",
+      "district": "West Midland Basin",
+      "description": "Workover & tubing intervention campaign",
+      "budget_cap_usd": 120000.0,
+      "prior_committed_usd": 62000.0,
+      "warning_threshold_pct": 85.0,
+      "approver_role": "Production Operations Manager"
+    },
+    {
+      "afe_id": "AFE-2026-425",
+      "po_number": "PO-88425",
+      "well_name": "Mesa Verde 07-1H",
+      "district": "North Delaware Basin",
+      "description": "Cased-hole evaluation & wireline logging",
+      "budget_cap_usd": 85000.0,
+      "prior_committed_usd": 49500.0,
+      "warning_threshold_pct": 85.0,
+      "approver_role": "Completions Superintendent"
+    },
+    {
+      "afe_id": "AFE-2026-438",
+      "po_number": "PO-88438",
+      "well_name": "Caliche Creek 22-4H",
+      "district": "Central Platform Basin",
+      "description": "Heavy rig mobilization & BOP stack support",
+      "budget_cap_usd": 95000.0,
+      "prior_committed_usd": 68000.0,
+      "warning_threshold_pct": 85.0,
+      "approver_role": "VP Field Operations"
+    },
+    {
+      "afe_id": "AFE-2026-451",
+      "po_number": "PO-88451",
+      "well_name": "Pecos Ridge 09-3H",
+      "district": "South Reeves District",
+      "description": "Produced water hauling & valve integrity testing",
+      "budget_cap_usd": 75000.0,
+      "prior_committed_usd": 31200.0,
+      "warning_threshold_pct": 85.0,
+      "approver_role": "Area Foreman"
+    }
+  ]
+}

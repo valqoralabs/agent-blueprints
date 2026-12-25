@@ -1,0 +1,58 @@
+[
+  {
+    "grn_number": "GRN-7701",
+    "po_number": "PO-4410",
+    "received_date": "2026-06-02",
+    "receiver": "cloud-finops@example.com",
+    "lines": [
+      { "sku": "CLD-RSV-01", "qty_received": 4 }
+    ]
+  },
+  {
+    "grn_number": "GRN-7702",
+    "po_number": "PO-4418",
+    "received_date": "2026-06-04",
+    "receiver": "warehouse-lead@example.com",
+    "lines": [
+      { "sku": "FRT-LANE-A", "qty_received": 4 },
+      { "sku": "FRT-FSC-01", "qty_received": 1 }
+    ]
+  },
+  {
+    "grn_number": "GRN-7703",
+    "po_number": "PO-4422",
+    "received_date": "2026-06-05",
+    "receiver": "sec-ops@example.com",
+    "lines": [
+      { "sku": "SEC-TLS-01", "qty_received": 2 }
+    ]
+  },
+  {
+    "grn_number": "GRN-7704",
+    "po_number": "PO-4430",
+    "received_date": "2026-06-08",
+    "receiver": "ops-receiving@example.com",
+    "lines": [
+      { "sku": "IND-VALV-4", "qty_received": 3 },
+      { "sku": "IND-INST-1", "qty_received": 8 }
+    ]
+  },
+  {
+    "grn_number": "GRN-7705",
+    "po_number": "PO-4435",
+    "received_date": "2026-06-09",
+    "receiver": "data-ops@example.com",
+    "lines": [
+      { "sku": "DAT-ENT-YR", "qty_received": 40 }
+    ]
+  },
+  {
+    "grn_number": "GRN-7706",
+    "po_number": "PO-4441",
+    "received_date": "2026-06-11",
+    "receiver": "facilities@example.com",
+    "lines": [
+      { "sku": "FAC-HVAC-Q", "qty_received": 1 }
+    ]
+  }
+]

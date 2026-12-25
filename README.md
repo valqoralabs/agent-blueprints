@@ -1,30 +1,64 @@
-# Valqora Starter Agents
+# Valqora Agent Blueprints
 
-Production-grade 5-folder agent starter template and reference examples for **[Valqora Studio](https://build.valqoralabs.com)**.
+Production-ready AI agent blueprints and the canonical 5-folder starter template for **[Valqora Studio](https://build.valqoralabs.com)**.
+
+Every blueprint under `blueprints/` is **100% self-contained** — zero cross-directory symlinks, zero `../` imports — so Studio's Git Import can extract a single `subdir` directly into a runnable agent workspace with a deterministic rule engine, durable SQLite WAL storage, standalone MCP server boundary, React Workbench UI, container image, and automated tests.
+
+## Blueprint Catalog (`blueprints.json`)
+
+Valqora Studio reads [`blueprints.json`](./blueprints.json) directly from `main` to populate the **Specialized Blueprints** catalog in **+ New / Import Agent**.
+
+| Blueprint | Category | Path | Highlights |
+| :--- | :--- | :--- | :--- |
+| **Customer Support Triage** | Support | [`blueprints/customer-support-triage/`](./blueprints/customer-support-triage/) | Priority queue & SLA risk scoring, policy-grounded reply drafting, mandatory approval gate before send |
+| **Invoice Approval Auditor** | Finance | [`blueprints/invoice-approval-auditor/`](./blueprints/invoice-approval-auditor/) | 3-way PO & rate variance checks, threshold-based approval routing, immutable audit trail |
+| **Field Ticket Auditor** | Field Operations | [`blueprints/field-ticket-auditor/`](./blueprints/field-ticket-auditor/) | Contract rate-sheet line verification, AFE / PO cap & duplicate charge checks, supervisor sign-off with variance receipts |
+
+## Starter Template (`template/`)
+
+[`template/`](./template/) is the **canonical 5-folder Valqora agent starter template** (`agent/`, `mcp/`, `infra/`, `ui/`, `tests/`, root `agent.py` shim, `Dockerfile`, `requirements.txt`, and [`template/TEMPLATE_CONTRACT.md`](./template/TEMPLATE_CONTRACT.md)). Valqora platform builds and Coding Assistant hydration clone this directory directly into `/opt/valqora-starter-template/`.
+
+> **Contract Stability:** `template/` and `template/TEMPLATE_CONTRACT.md` are preserved as stable platform contracts. Domain-specific showcase apps live exclusively under `blueprints/`.
 
 ## Repository Layout
 
-- [`template/`](./template/) — Canonical 5-folder agent starter template (`agent/`, `mcp/`, `infra/`, `ui/`, `tests/`, root `agent.py` shim, `Dockerfile`, `requirements.txt`, and `TEMPLATE_CONTRACT.md`).
-- [`examples/customer-support-triage/`](./examples/customer-support-triage/) — 5-folder customer support triage agent (`SPEC.md`, deterministic SLA rules, HITL approval queue, standalone MCP server, Clean White 3-Zone UI, and tests).
-- [`examples/invoice-approval-auditor/`](./examples/invoice-approval-auditor/) — 5-folder AP invoice auditor (`SPEC.md`, deterministic PO/$2,500 threshold rules, finance sign-off gate, standalone MCP server, Clean White 3-Zone UI, and tests).
+```text
+agent-blueprints/
+├── blueprints.json                        # Machine-readable catalog consumed by Valqora Studio
+├── template/                              # Canonical 5-folder starter template (keep stable)
+├── blueprints/
+│   ├── customer-support-triage/           # Self-contained Support Triage Workbench
+│   ├── invoice-approval-auditor/          # Self-contained 3-Way PO & AP Audit Workbench
+│   └── field-ticket-auditor/              # Self-contained Field Ticket & AFE Audit Workbench
+├── examples/                              # Legacy paths redirecting to blueprints/
+├── .github/workflows/ci.yml               # CI matrix across template/ and all blueprints/*
+├── REVIEW.md                              # Contribution & blueprint review checklist
+└── LICENSE                                # Apache License 2.0
+```
 
-## Architecture Highlights (`template/`)
-
-1. **`agent/`**: `app.py` (`compile_flow("agent/agent.flow.json")`, OTel spans, `_orig_invoke`, `(state, config=None)` with `thread_id`, `get_state`, `execute_action`), `agent.flow.json` (`Qwen/Qwen3.8-27B` 5-node DAG), `prompts.py`, `domain/` (0-LLM deterministic rules + audited actions), `guardrails/` (fail-closed pre-LLM & post-LLM checks), and `mcp_client.py`.
-2. **`mcp/`**: Standalone MCP server boundary (`manifest.json`, `servers.yaml`, `server.py` supporting stdio + HTTP/SSE JSON-RPC 2.0 with `service="mcp-server"` OTel spans, `Dockerfile`).
-3. **`infra/`**: Declarative `config.yaml` (`agent.mode`, `data.provider: inbuilt|external`, `memory.provider: inbuilt|external`, `mcp.expose_server`), SQLite WAL <-> `valqora.connectors.DBConnector` (`VALQORA_CUSTOMER_DB_DSN`), SQLite WAL <-> Postgres `AgentCheckpointer` (`VALQORA_AGENT_MEMORY_DSN`), single-flight `sync.py`, `.env.example`, and `docker-compose.yml`.
-4. **`ui/`**: Node 22 + Vite + React 18 + TypeScript + Tailwind Clean White 3-Zone Operational Workspace (`base: './'`, relative `./api/*` and `./ask` calls, lightweight SVG `TrendChart`, Markdown `AssistantWidget` with `thread_id`, and `RuntimeView`).
-5. **`tests/`**: Unit (`rules`, `guardrails`, `infra`), integration (`mcp_server`, `api`), and live `/ask` evaluation gates (`golden_cases.json`, `test_live_ask.py`).
-
-## Verification Commands
+## Quick Verification
 
 ```bash
-# Python unit & integration tests
-PYTHONPATH=/opt/valqora-sdk:./template pytest template/tests/unit template/tests/integration -v
+# Validate catalog JSON & self-containment
+python3 -m json.tool blueprints.json > /dev/null
 
-# Frontend build (Node 22+)
-cd template/ui && npm install && npm run build
+# Run unit & integration tests for any blueprint (example: customer-support-triage)
+PYTHONPATH=/opt/valqora-sdk:./blueprints/customer-support-triage \
+  pytest blueprints/customer-support-triage/tests -v
+
+# Build any blueprint UI (Node 22+)
+cd blueprints/customer-support-triage/ui && npm install && npm run build
 ```
+
+## Using a Blueprint in Valqora Studio
+
+1. Open **[build.valqoralabs.com](https://build.valqoralabs.com)** and click **+ New / Import Agent**.
+2. Choose **Generic Starter** (`template/`) for a blank canvas, or select a card under **Specialized Blueprints** (`customer-support-triage`, `invoice-approval-auditor`, or `field-ticket-auditor`).
+3. Studio imports only the blueprint's `subdir`, builds the Workbench UI, initializes SQLite state, and wires `POST /ask`, `GET /api/state`, `POST /api/action`, and `GET /healthz`.
+
+## Air-Gapped / Self-Hosted Mirroring
+
+In air-gapped Valqora deployments, mirror this repository into your internal GitLab/Gitea server and configure `VALQORA_BLUEPRINTS_INDEX_URL` and `VALQORA_BLUEPRINTS_REPO_URL` (or set `VALQORA_BLUEPRINTS_INDEX_URL=off` to keep the Studio modal strictly offline using the embedded starter template).
 
 ## Resources
 
@@ -35,4 +69,4 @@ cd template/ui && npm install && npm run build
 
 ---
 
-Maintained by **Valqora Labs** ([Valqora Technologies Limited](https://valqoralabs.com)).
+Licensed under the [Apache License 2.0](./LICENSE) · Copyright 2026 Valqora Technologies Limited.

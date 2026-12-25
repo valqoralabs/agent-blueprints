@@ -1,0 +1,28 @@
+services:
+  field-ticket-auditor:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      VALQORA_API_KEY: "${VALQORA_API_KEY:-dev-local-key}"
+      VALQORA_AGENT_MODE: "${VALQORA_AGENT_MODE:-hitl-approval}"
+      STATE_DB_PATH: "/app/data/state.db"
+      VALQORA_MEMORY_DB: "/app/data/checkpoints.db"
+    volumes:
+      - auditor-data:/app/data
+
+  mcp-server:
+    build:
+      context: ..
+      dockerfile: mcp/Dockerfile
+    ports:
+      - "9090:9090"
+    environment:
+      STATE_DB_PATH: "/app/data/state.db"
+    volumes:
+      - auditor-data:/app/data
+
+volumes:
+  auditor-data:

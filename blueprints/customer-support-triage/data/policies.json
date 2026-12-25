@@ -1,0 +1,51 @@
+{
+  "policies": [
+    {
+      "id": "POL-SLA-ENTERPRISE",
+      "category": "All",
+      "tier": "Enterprise",
+      "sla_minutes": 60,
+      "auto_credit_limit_usd": 250.0,
+      "description": "Enterprise accounts require first response within 60 minutes. Outages and billing disputes escalate immediately above 1.5x SLA."
+    },
+    {
+      "id": "POL-SLA-ACCESS",
+      "category": "Access",
+      "tier": "All",
+      "sla_minutes": 60,
+      "auto_credit_limit_usd": 0.0,
+      "description": "SSO, MFA, or account lockout tickets must be triaged within 60 minutes and verified through identity reset workflow."
+    },
+    {
+      "id": "POL-SLA-SECURITY",
+      "category": "Security",
+      "tier": "All",
+      "sla_minutes": 30,
+      "auto_credit_limit_usd": 0.0,
+      "description": "Any suspected token exposure, phishing, or webhook secret leak requires immediate security escalation and human sign-off."
+    },
+    {
+      "id": "POL-REFUND-CAP",
+      "category": "Billing",
+      "tier": "All",
+      "sla_minutes": 240,
+      "auto_credit_limit_usd": 100.0,
+      "description": "Support agents may propose billing credits up to $100 USD for verified outages. Credits above $100 require Finance + Lead approval."
+    },
+    {
+      "id": "POL-REPEAT-CHURN",
+      "category": "All",
+      "tier": "All",
+      "sla_minutes": 180,
+      "auto_credit_limit_usd": 100.0,
+      "description": "Tickets with 3 or more prior customer follow-ups trigger churn-risk prioritization and supervisor review before sending."
+    }
+  ],
+  "approved_snippets": {
+    "Billing": "Thank you for reaching out regarding your invoice. We have verified the charge details on our side and staged the adjustment/documentation under policy {policy_id} for final billing review.",
+    "Access": "We understand how urgent account access is. Our identity desk has queued a verified reset check under {policy_id} and will confirm MFA restoration without bypassing security controls.",
+    "Security": "Thank you for reporting this promptly. We have escalated your case to our Security Response team under {policy_id} and recommend rotating any potentially exposed credentials immediately.",
+    "Bug": "Thanks for flagging this behavior and sharing reproduction context. We have logged the incident with engineering triage under {policy_id} and will share a status update shortly.",
+    "How-To": "Happy to help with this configuration! Based on our standard workspace documentation ({policy_id}), here are the recommended steps to get set up cleanly."
+  }
+}

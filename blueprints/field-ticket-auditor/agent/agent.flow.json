@@ -1,0 +1,79 @@
+{
+  "version": "1.0.0",
+  "name": "field-ticket-auditor",
+  "viewport": { "x": 0, "y": 0, "zoom": 1.0 },
+  "nodes": [
+    {
+      "id": "trigger",
+      "type": "trigger",
+      "title": "Field Ticket Intake",
+      "subtitle": "POST /ask · GET /api/state · POST /api/draft",
+      "x": 60,
+      "y": 180,
+      "params": {
+        "Routes": "POST /ask, GET /api/state, POST /api/action, POST /api/draft, GET /api/reference",
+        "Checkpointer": "thread_id"
+      },
+      "state": {}
+    },
+    {
+      "id": "pre_guardrail",
+      "type": "guard",
+      "title": "Pre-LLM Policy Gate",
+      "subtitle": "Fail-closed injection, secret & SQL checks",
+      "x": 320,
+      "y": 180,
+      "params": {
+        "Mode": "hitl-approval",
+        "FailClosed": "true"
+      },
+      "state": {}
+    },
+    {
+      "id": "agent_core",
+      "type": "llm",
+      "title": "Audit Copilot Core",
+      "subtitle": "Qwen/Qwen3.8-27B",
+      "x": 590,
+      "y": 180,
+      "params": {
+        "Model": "Qwen/Qwen3.8-27B",
+        "Temperature": "0.1"
+      },
+      "state": {}
+    },
+    {
+      "id": "mcp_tools",
+      "type": "tool",
+      "title": "Audit Engine & MCP Tools",
+      "subtitle": "MSA rate-sheet, duplicate & AFE rules",
+      "x": 590,
+      "y": 360,
+      "params": {
+        "Server": "mcp/server.py",
+        "Tools": "list_tickets, get_ticket, audit_all_tickets, get_msa_rates, get_afe_budgets, draft_dispute_letter, query_domain_sql, get_runtime_status"
+      },
+      "state": {}
+    },
+    {
+      "id": "post_guardrail",
+      "type": "guard",
+      "title": "Post-LLM Guardrail",
+      "subtitle": "Zero-secrets & PII sanitization",
+      "x": 860,
+      "y": 180,
+      "params": {
+        "ZeroSecrets": "true",
+        "Provenance": "MSA Rate Sheet vs Field Ticket Data"
+      },
+      "state": {}
+    }
+  ],
+  "edges": [
+    { "id": "e-trigger-pre", "from": "trigger", "to": "pre_guardrail", "type": "direct" },
+    { "id": "e-pre-core", "from": "pre_guardrail", "to": "agent_core", "type": "direct" },
+    { "id": "e-core-mcp", "from": "agent_core", "to": "mcp_tools", "type": "conditional", "conditionLabel": "tool_call" },
+    { "id": "e-mcp-core", "from": "mcp_tools", "to": "agent_core", "type": "direct" },
+    { "id": "e-core-post", "from": "agent_core", "to": "post_guardrail", "type": "direct" }
+  ]
+}

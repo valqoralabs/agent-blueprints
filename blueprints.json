@@ -1,0 +1,40 @@
+{
+  "schema_version": "1",
+  "repository": "https://github.com/valqoralabs/agent-blueprints.git",
+  "default_branch": "main",
+  "blueprints": [
+    {
+      "id": "customer-support-triage",
+      "name": "Customer Support Triage",
+      "category": "Support",
+      "summary": "Classify inbound tickets, score urgency, draft policy-grounded replies, and enforce human approval before external sends.",
+      "subdir": "blueprints/customer-support-triage",
+      "default_slug": "customer-support-triage",
+      "framework": "valqora-sdk",
+      "tags": ["triage", "approval-gate", "support"],
+      "highlights": ["Priority queue & SLA risk scoring", "Policy-grounded reply drafting", "Mandatory approval gate before send"]
+    },
+    {
+      "id": "invoice-approval-auditor",
+      "name": "Invoice Approval Auditor",
+      "category": "Finance",
+      "summary": "Cross-check vendor invoices against purchase orders and tolerances, flag discrepancies, and route high-value items for sign-off.",
+      "subdir": "blueprints/invoice-approval-auditor",
+      "default_slug": "invoice-approval-auditor",
+      "framework": "valqora-sdk",
+      "tags": ["finance", "po-matching", "audit"],
+      "highlights": ["3-way PO & rate variance checks", "Threshold-based approval routing", "Immutable audit trail"]
+    },
+    {
+      "id": "field-ticket-auditor",
+      "name": "Field Ticket Auditor",
+      "category": "Field Operations",
+      "summary": "Audit oilfield & industrial service tickets against contracted rate sheets and AFE/PO caps before approving vendor billing.",
+      "subdir": "blueprints/field-ticket-auditor",
+      "default_slug": "field-ticket-auditor",
+      "framework": "valqora-sdk",
+      "tags": ["operations", "energy", "rate-audit"],
+      "highlights": ["Contract rate-sheet line verification", "AFE / PO cap & duplicate charge checks", "Supervisor sign-off with variance receipts"]
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+inbuilt:
+  name: field-ticket-auditor-mcp
+  enabled: true
+  transport: inprocess # inprocess | stdio | sse
+  command: ["python3", "-m", "mcp.server", "--stdio"]
+  url: "http://127.0.0.1:9090/mcp"
+
+external:
+  - name: erp-po-connector-mcp
+    enabled: false
+    transport: http
+    url_env: VALQORA_EXTERNAL_MCP_URL
+    token_env: VALQORA_EXTERNAL_MCP_TOKEN
+    description: "Optional external ERP / AP purchase-order MCP server."
