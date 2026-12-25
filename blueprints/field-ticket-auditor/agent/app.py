@@ -115,7 +115,12 @@ def execute_action(payload: Dict[str, Any], ctx: Optional[RequestContext] = None
 def run_sweep(ctx: Any = None) -> Dict[str, Any]:
     """Run a deterministic 0-LLM MSA rate-sheet & AFE cap audit sweep for `POST /api/sweep`."""
     _ = ctx
-    with span("app.run_sweep", service="agent", kind="SERVER"):
+    with span(
+        "app.run_sweep",
+        service="agent",
+        kind="AGENT",
+        attributes={"agent.name": cfg.agent.slug, "valqora.trigger": "schedule"},
+    ) as sweep_attrs:
         state = get_state()
         tickets = state.get("tickets") or []
         findings = state.get("findings") or []
@@ -183,6 +188,10 @@ def run_sweep(ctx: Any = None) -> Dict[str, Any]:
                 f"(${total_billed:,.2f} billed) with 0 LLM calls. No rate overcharges, duplicates, "
                 f"or AFE cap breaches detected ({pending_approvals} pending sign-off)."
             )
+        sweep_attrs["valqora.sweep.findings_count"] = len(findings)
+        sweep_attrs["valqora.sweep.critical_count"] = critical_findings
+        sweep_attrs["valqora.sweep.pending_approvals"] = pending_approvals
+        sweep_attrs["output.value"] = summary
         return {
             "status": "ok",
             "headline": headline,
@@ -303,13 +312,24 @@ def invoke(state: Dict[str, Any], config: Optional[Dict[str, Any]] = None) -> Di
     with span(
         "app.ask",
         service="agent",
-        kind="SERVER",
-        attributes={"agent.name": cfg.agent.slug, "agent.mode": cfg.agent.mode},
+        kind="AGENT",
+        attributes={
+            "agent.name": cfg.agent.slug,
+            "agent.mode": cfg.agent.mode,
+            "valqora.trigger": str(current_state.get("valqora.trigger") or "ask"),
+            "input.value": prompt,
+            **({"session.id": thread_id_str} if thread_id_str else {}),
+        },
     ) as span_attrs:
-        decision = pre_llm.inspect_user_prompt(prompt, mode=cfg.agent.mode)
+        with span("guardrail.pre_llm", service="agent", kind="GUARDRAIL", attributes={"agent.name": cfg.agent.slug}) as g_attrs:
+            decision = pre_llm.inspect_user_prompt(prompt, mode=cfg.agent.mode)
+            g_attrs["guardrail.outcome"] = "PASS" if decision.allowed else "BLOCK"
+            if not decision.allowed:
+                g_attrs["guardrail.reason"] = decision.code
         if not decision.allowed:
             span_attrs["guardrail.blocked"] = True
             span_attrs["guardrail.code"] = decision.code
+            span_attrs["output.value"] = decision.refusal_message
             blocked_res: Dict[str, Any] = {
                 "status": "BLOCKED",
                 "agent_name": cfg.agent.slug,
