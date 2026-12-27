@@ -1,7 +1,7 @@
 {
   "$schema": "https://valqora.com/schemas/v1/mcp-manifest.json",
   "name": "valqora-agent-mcp-server",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "transports": {
     "stdio": {
       "command": "python3",
@@ -40,6 +40,21 @@
       "name": "get_runtime_status",
       "description": "Inspect active agent mode, data provider, memory provider, and MCP server configuration.",
       "permissions": ["runtime:read"]
+    },
+    {
+      "name": "list_data_sources",
+      "description": "List structured SQLite/CSV tables and indexed unstructured documents.",
+      "permissions": ["db:read", "docs:read"]
+    },
+    {
+      "name": "get_data_dictionary",
+      "description": "Return auto-profiled column schemas, sample values, descriptions, and business aliases.",
+      "permissions": ["db:read"]
+    },
+    {
+      "name": "search_documents",
+      "description": "Search indexed unstructured documents and return cited excerpts.",
+      "permissions": ["docs:read"]
     }
   ],
   "security": {

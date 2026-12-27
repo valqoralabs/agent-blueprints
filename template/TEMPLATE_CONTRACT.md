@@ -1,6 +1,6 @@
 # Valqora Starter Agent Template Contract
 
-template_version: 1.0.0
+template_version: 1.1.0
 
 ## 1. Architecture Overview (5-Folder Layout)
 
@@ -34,11 +34,12 @@ Every Valqora agent instantiated from `template/` uses a strict, modular 5-folde
 │   ├── servers.yaml               # Local inbuilt MCP server + optional external MCP entries
 │   ├── server.py                  # Standalone stdio + SSE/HTTP JSON-RPC 2.0 server (`service="mcp-server"` OTel)
 │   └── Dockerfile                 # Standalone MCP server container image
-├── infra/                         # Declarative config & Data/Memory/Sync adapters
+├── infra/                         # Declarative config & Data/Sources/Memory/Sync adapters
 │   ├── __init__.py
 │   ├── config.yaml                # Single declarative surface (`agent.mode`, `data.provider`, `memory.provider`, `mcp`)
 │   ├── config.py                  # Typed YAML/env config loader & enum validator
 │   ├── database.py                # SQLite WAL (`data/state.db`) <-> external `valqora.connectors.DBConnector`
+│   ├── sources.py                 # v1.1: CSV + TXT/MD/DOCX/PDF ingestion, FTS5 doc search & editable Data Dictionary
 │   ├── memory.py                  # SQLite WAL (`data/checkpoints.db`) <-> external Postgres `AgentCheckpointer`
 │   ├── sync.py                    # Optional single-flight `threading.Lock()` async delta sync helper
 │   ├── .env.example               # Safe environment variable placeholders
@@ -59,7 +60,8 @@ Every Valqora agent instantiated from `template/` uses a strict, modular 5-folde
 │       │   ├── AppShell.tsx       # Zone 1 icon rail + Zone 2 sticky header
 │       │   ├── DataTable.tsx      # Search/filter operational table + Brief Assistant + Actions
 │       │   ├── TrendChart.tsx     # Lightweight responsive SVG chart
-│       │   └── AssistantWidget.tsx # Zone 3 floating chat with Markdown renderer & `thread_id`
+│       │   ├── RichAnswerCard.tsx # v1.1: Verifiable chart, sortable CSV table, citations & SQL drawer
+│       │   └── AssistantWidget.tsx # Zone 3 floating chat with Markdown renderer, RichAnswerCard & `thread_id`
 │       └── views/
 │           ├── OverviewView.tsx   # KPIs, trend chart, operational table, rules & audit feed
 │           └── RuntimeView.tsx    # Live Data / Memory / MCP Inbuilt vs External status panel

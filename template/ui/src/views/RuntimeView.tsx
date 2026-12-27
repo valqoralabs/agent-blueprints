@@ -1,6 +1,14 @@
-import React from 'react';
-import { Database, HardDrive, Network, RefreshCw, Shield } from 'lucide-react';
-import type { AgentStateResponse, ThreadSummary } from '../lib/api';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Database, FileText, HardDrive, Network, RefreshCw, Save, Shield, Upload } from 'lucide-react';
+import {
+  fetchSources,
+  updateDictionaryEntry,
+  uploadSource,
+  type AgentStateResponse,
+  type DictionaryEntry,
+  type SourcesResponse,
+  type ThreadSummary,
+} from '../lib/api';
 
 interface RuntimeViewProps {
   state: AgentStateResponse;
@@ -16,6 +24,66 @@ export const RuntimeView: React.FC<RuntimeViewProps> = ({
   isSyncing,
 }) => {
   const { runtime } = state;
+  const [sources, setSources] = useState<SourcesResponse | null>(null);
+  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
+  const [editing, setEditing] = useState<Record<string, { description: string; aliases: string }>>({});
+  const [savingKey, setSavingKey] = useState<string | null>(null);
+
+  const loadSources = useCallback(async () => {
+    try {
+      const data = await fetchSources();
+      setSources(data);
+    } catch {
+      // Optional endpoint during legacy mocked tests
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSources();
+  }, [loadSources]);
+
+  const handleFileUpload = async (file: File | null) => {
+    if (!file) return;
+    setUploadStatus(`Uploading ${file.name}...`);
+    try {
+      const buffer = await file.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
+      const contentBase64 = btoa(binary);
+      const res = await uploadSource({ filename: file.name, content_base64: contentBase64 });
+      setSources({ status: 'OK', ...res.sources, dictionary: res.dictionary });
+      setUploadStatus(`Indexed ${file.name} successfully.`);
+    } catch (err) {
+      setUploadStatus(`Upload failed: ${err instanceof Error ? err.message : 'error'}`);
+    }
+  };
+
+  const handleSaveDictionary = async (entry: DictionaryEntry) => {
+    const key = `${entry.table_name}.${entry.column_name}`;
+    const draft = editing[key] || { description: entry.description, aliases: entry.aliases };
+    setSavingKey(key);
+    try {
+      const res = await updateDictionaryEntry({
+        table_name: entry.table_name,
+        column_name: entry.column_name,
+        description: draft.description,
+        aliases: draft.aliases,
+      });
+      setSources((prev) =>
+        prev
+          ? {
+              ...prev,
+              dictionary: prev.dictionary.map((d) =>
+                d.table_name === entry.table_name && d.column_name === entry.column_name ? res.entry : d,
+              ),
+            }
+          : prev,
+      );
+    } finally {
+      setSavingKey(null);
+    }
+  };
 
   const providerBadge = (provider: 'inbuilt' | 'external') =>
     provider === 'external'
@@ -187,6 +255,139 @@ export const RuntimeView: React.FC<RuntimeViewProps> = ({
             )}
           </div>
         </div>
+      </section>
+
+      {/* Structured + Unstructured Data Sources & Editable Data Dictionary */}
+      <section className="rounded-2xl border border-slate-200/90 bg-white p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">Data Sources &amp; Dictionary</h3>
+            <p className="text-xs text-slate-500">
+              Upload structured CSV tables or unstructured documents (<code className="font-mono">.md, .txt, .docx, .pdf</code>) and annotate column meanings.
+            </p>
+          </div>
+          <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium cursor-pointer">
+            <Upload className="w-3.5 h-3.5" />
+            <span>Upload Source</span>
+            <input
+              type="file"
+              accept=".csv,.md,.markdown,.txt,.docx,.pdf"
+              className="hidden"
+              onChange={(e) => void handleFileUpload(e.target.files?.[0] || null)}
+            />
+          </label>
+        </div>
+
+        {uploadStatus && (
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+            {uploadStatus}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="rounded-xl border border-slate-200/80 divide-y divide-slate-100">
+            <div className="px-3.5 py-2 bg-slate-50/70 text-[11px] font-semibold text-slate-700">
+              Structured Tables ({sources?.tables.length ?? 0})
+            </div>
+            {(sources?.tables || []).map((t) => (
+              <div key={t.table_name} className="px-3.5 py-2.5 flex items-center justify-between text-xs">
+                <span className="font-mono font-semibold text-slate-900">{t.table_name}</span>
+                <span className="text-[11px] text-slate-500 font-mono">
+                  {t.row_count} rows · {t.column_count} cols
+                </span>
+              </div>
+            ))}
+          </div>
+
+          <div className="rounded-xl border border-slate-200/80 divide-y divide-slate-100">
+            <div className="px-3.5 py-2 bg-slate-50/70 text-[11px] font-semibold text-slate-700">
+              Indexed Documents ({sources?.documents.length ?? 0})
+            </div>
+            {(sources?.documents || []).map((d) => (
+              <div key={d.doc_id} className="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                  <FileText className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                  <span className="font-mono text-slate-900 truncate">{d.filename}</span>
+                </span>
+                <span className="text-[11px] text-slate-500 font-mono shrink-0">
+                  {d.chunk_count} chunks
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {sources && sources.dictionary.length > 0 && (
+          <div className="rounded-xl border border-slate-200/80 overflow-hidden">
+            <div className="px-3.5 py-2 bg-slate-50/70 text-[11px] font-semibold text-slate-700 border-b border-slate-100">
+              Editable Data Dictionary ({sources.dictionary.length} columns)
+            </div>
+            <div className="overflow-x-auto max-h-72">
+              <table className="w-full text-[11px] text-left border-collapse">
+                <thead className="bg-slate-50 sticky top-0">
+                  <tr>
+                    <th className="px-3 py-2 font-semibold text-slate-600 border-b border-slate-100">Column</th>
+                    <th className="px-3 py-2 font-semibold text-slate-600 border-b border-slate-100">Type</th>
+                    <th className="px-3 py-2 font-semibold text-slate-600 border-b border-slate-100">Description</th>
+                    <th className="px-3 py-2 font-semibold text-slate-600 border-b border-slate-100">Aliases</th>
+                    <th className="px-3 py-2 border-b border-slate-100" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {sources.dictionary.slice(0, 40).map((entry) => {
+                    const key = `${entry.table_name}.${entry.column_name}`;
+                    const draft = editing[key] ?? { description: entry.description, aliases: entry.aliases };
+                    return (
+                      <tr key={key}>
+                        <td className="px-3 py-2 font-mono text-slate-900 whitespace-nowrap">{key}</td>
+                        <td className="px-3 py-2 font-mono text-slate-500 whitespace-nowrap">{entry.inferred_type}</td>
+                        <td className="px-3 py-2 min-w-[200px]">
+                          <input
+                            type="text"
+                            value={draft.description}
+                            placeholder="Define business meaning..."
+                            onChange={(e) =>
+                              setEditing((prev) => ({
+                                ...prev,
+                                [key]: { ...draft, description: e.target.value },
+                              }))
+                            }
+                            className="w-full px-2 py-1 rounded border border-slate-200 text-[11px] focus:outline-none focus:border-indigo-500"
+                          />
+                        </td>
+                        <td className="px-3 py-2 min-w-[130px]">
+                          <input
+                            type="text"
+                            value={draft.aliases}
+                            placeholder="e.g. cost, total"
+                            onChange={(e) =>
+                              setEditing((prev) => ({
+                                ...prev,
+                                [key]: { ...draft, aliases: e.target.value },
+                              }))
+                            }
+                            className="w-full px-2 py-1 rounded border border-slate-200 text-[11px] focus:outline-none focus:border-indigo-500"
+                          />
+                        </td>
+                        <td className="px-3 py-2 text-right">
+                          <button
+                            type="button"
+                            disabled={savingKey === key}
+                            onClick={() => void handleSaveDictionary(entry)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 hover:bg-slate-50 text-[10.5px] font-medium text-slate-700 disabled:opacity-50"
+                          >
+                            <Save className="w-3 h-3" />
+                            Save
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );

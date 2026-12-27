@@ -226,10 +226,34 @@ class MCPClient:
         def get_runtime_status() -> Dict[str, Any]:
             return client.call_tool("get_runtime_status", {})
 
+        @tool(
+            name="list_data_sources",
+            description="List all structured tables (inbuilt + uploaded CSV) and indexed unstructured documents.",
+        )
+        def list_data_sources() -> Dict[str, Any]:
+            return client.call_tool("list_data_sources", {})
+
+        @tool(
+            name="get_data_dictionary",
+            description="Return auto-profiled column schemas, sample values, descriptions, and business aliases.",
+        )
+        def get_data_dictionary(table_name: str = "") -> Dict[str, Any]:
+            return client.call_tool("get_data_dictionary", {"table_name": table_name})
+
+        @tool(
+            name="search_documents",
+            description="Search indexed unstructured documents (PDF/DOCX/MD/TXT) and return cited excerpts.",
+        )
+        def search_documents(query: str, category: str = "", limit: int = 5) -> Dict[str, Any]:
+            return client.call_tool("search_documents", {"query": query, "category": category, "limit": limit})
+
         return {
             "list_records": list_records,
             "get_record": get_record,
             "evaluate_domain_rules": evaluate_domain_rules,
             "query_domain_sql": query_domain_sql,
             "get_runtime_status": get_runtime_status,
+            "list_data_sources": list_data_sources,
+            "get_data_dictionary": get_data_dictionary,
+            "search_documents": search_documents,
         }

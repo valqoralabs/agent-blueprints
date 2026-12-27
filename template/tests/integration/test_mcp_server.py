@@ -34,7 +34,45 @@ def test_mcp_jsonrpc_dispatch_and_otel_spans(tmp_path: Path) -> None:
 
     list_resp = dispatch_jsonrpc({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}, db=db, config=cfg, memory=mem)
     tool_names = {t["name"] for t in list_resp["result"]["tools"]}
-    assert {"list_records", "get_record", "evaluate_domain_rules", "query_domain_sql", "get_runtime_status"} <= tool_names
+    assert {
+        "list_records",
+        "get_record",
+        "evaluate_domain_rules",
+        "query_domain_sql",
+        "get_runtime_status",
+        "list_data_sources",
+        "get_data_dictionary",
+        "search_documents",
+    } <= tool_names
+
+    src_resp = dispatch_jsonrpc(
+        {"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "list_data_sources", "arguments": {}}},
+        db=db,
+        config=cfg,
+        memory=mem,
+    )
+    assert src_resp["result"]["isError"] is False
+    assert src_resp["result"]["structuredContent"]["status"] == "SUCCESS"
+    assert len(src_resp["result"]["structuredContent"]["documents"]) >= 1
+
+    dict_resp = dispatch_jsonrpc(
+        {"jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": {"name": "get_data_dictionary", "arguments": {"table_name": "records"}}},
+        db=db,
+        config=cfg,
+        memory=mem,
+    )
+    assert dict_resp["result"]["isError"] is False
+    assert dict_resp["result"]["structuredContent"]["count"] >= 5
+
+    doc_resp = dispatch_jsonrpc(
+        {"jsonrpc": "2.0", "id": 13, "method": "tools/call", "params": {"name": "search_documents", "arguments": {"query": "escalation threshold"}}},
+        db=db,
+        config=cfg,
+        memory=mem,
+    )
+    assert doc_resp["result"]["isError"] is False
+    assert doc_resp["result"]["structuredContent"]["provenance"] == "Indexed Documents"
+    assert len(doc_resp["result"]["structuredContent"]["citations"]) >= 1
 
     call_resp = dispatch_jsonrpc(
         {

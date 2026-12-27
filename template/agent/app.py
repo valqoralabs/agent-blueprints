@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import base64
 import os
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
-from valqora import compile_flow, init_otel_telemetry, span
+from valqora import RequestContext, compile_flow, init_otel_telemetry, span
 
 from agent.domain.actions import execute_operator_action
 from agent.domain.rules import build_overview_snapshot, evaluate_records
@@ -16,6 +17,7 @@ from agent.prompts import build_system_prompt
 from infra.config import load_config
 from infra.database import get_database
 from infra.memory import get_memory
+from infra.sources import get_sources
 from infra.sync import get_sync_manager
 
 init_otel_telemetry(service_name="agent")
@@ -29,6 +31,7 @@ FLOW_PATH = (
 
 cfg = load_config()
 db = get_database(cfg)
+sources = get_sources(cfg)
 memory = get_memory(cfg)
 sync_manager = get_sync_manager(db=db)
 mcp_client = MCPClient(config=cfg, db=db, memory=memory)
@@ -48,10 +51,17 @@ app.checkpointer = memory.checkpointer
 
 
 def _runtime_summary() -> Dict[str, Any]:
+    src = sources.list_sources()
     return {
         "mode": cfg.agent.mode,
         "data": db.status_summary(),
         "memory": memory.status_summary(),
+        "sources": {
+            "tables_count": len(src.get("tables") or []),
+            "documents_count": len(src.get("documents") or []),
+            "dictionary_count": int(src.get("dictionary_count") or 0),
+            "fts_enabled": bool(src.get("fts_enabled", False)),
+        },
         "mcp": {
             "expose_server": cfg.mcp.expose_server,
             "transport": cfg.mcp.transport,
@@ -60,6 +70,164 @@ def _runtime_summary() -> Dict[str, Any]:
         },
         "sync": db.get_sync_state(),
     }
+
+
+def _infer_chart_from_rows(
+    title: str,
+    columns: List[str],
+    rows: List[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    if not rows or len(rows) < 2 or len(rows) > 30 or len(columns) < 2:
+        return None
+    label_col: Optional[str] = None
+    numeric_cols: List[str] = []
+    for col in columns:
+        vals = [r.get(col) for r in rows if r.get(col) is not None]
+        if not vals:
+            continue
+        is_num = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in vals)
+        if is_num:
+            numeric_cols.append(col)
+        elif label_col is None:
+            label_col = col
+    if not label_col or not numeric_cols:
+        return None
+    y_keys = numeric_cols[:2]
+    looks_temporal = any(k in label_col.lower() for k in ("date", "period", "month", "week", "year", "day", "time"))
+    chart_type = "line" if looks_temporal else "bar"
+    chart_data = []
+    for r in rows[:30]:
+        entry: Dict[str, Any] = {label_col: str(r.get(label_col) or "")}
+        for yk in y_keys:
+            entry[yk] = float(r.get(yk) or 0)
+        chart_data.append(entry)
+    return {
+        "type": chart_type,
+        "title": title,
+        "x_key": label_col,
+        "y_keys": y_keys,
+        "data": chart_data,
+    }
+
+
+def extract_answer_artifacts(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Derive verifiable UI artifacts (tables, charts, citations, SQL) strictly from real tool outputs."""
+    raw_results = result.get("tool_results")
+    items: List[Any]
+    if isinstance(raw_results, list):
+        items = raw_results
+    elif isinstance(raw_results, dict):
+        items = [raw_results]
+    else:
+        items = []
+
+    tables: List[Dict[str, Any]] = []
+    charts: List[Dict[str, Any]] = []
+    citations: List[Dict[str, Any]] = []
+    sql_queries: List[str] = []
+    seen_cite_keys = set()
+
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        if isinstance(item.get("citations"), list):
+            for c in item["citations"]:
+                if not isinstance(c, dict):
+                    continue
+                cid = str(c.get("chunk_id") or c.get("doc_id") or c.get("excerpt") or "")
+                if cid in seen_cite_keys:
+                    continue
+                seen_cite_keys.add(cid)
+                citations.append(
+                    {
+                        "citation_key": str(c.get("citation_key") or f"[{len(citations) + 1}]"),
+                        "doc_id": str(c.get("doc_id") or ""),
+                        "filename": str(c.get("filename") or "document"),
+                        "section": str(c.get("section") or "Excerpt"),
+                        "excerpt": str(c.get("excerpt") or ""),
+                    }
+                )
+        data_rows = item.get("data")
+        if isinstance(data_rows, list) and data_rows and isinstance(data_rows[0], dict):
+            cols = [str(k) for k in data_rows[0].keys()]
+            sql_text = str(item.get("query") or item.get("sql") or "").strip()
+            if sql_text and sql_text not in sql_queries:
+                sql_queries.append(sql_text)
+            title = "Query Results" if sql_text else "Data Results"
+            normalized_rows = [{c: r.get(c) for c in cols} for r in data_rows[:100]]
+            tables.append(
+                {
+                    "title": title,
+                    "sql": sql_text,
+                    "columns": cols,
+                    "rows": normalized_rows,
+                }
+            )
+            chart = _infer_chart_from_rows(title, cols, normalized_rows)
+            if chart is not None:
+                charts.append(chart)
+
+    return {
+        "tables": tables,
+        "charts": charts,
+        "citations": citations,
+        "sql_queries": sql_queries,
+    }
+
+
+@app.route("/api/sources", methods=("GET",))
+def api_list_sources(ctx: Optional[RequestContext] = None) -> Dict[str, Any]:
+    _ = ctx
+    return {
+        "status": "OK",
+        **sources.list_sources(),
+        "dictionary": sources.get_data_dictionary(),
+    }
+
+
+@app.route("/api/sources/upload", methods=("POST",))
+def api_upload_source(ctx: RequestContext) -> Dict[str, Any]:
+    payload = ctx.json(default={}) or {}
+    filename = str(payload.get("filename") or "").strip()
+    if not filename:
+        raise ValueError("Field 'filename' is required.")
+    raw_b64 = str(payload.get("content_base64") or "").strip()
+    raw_text = payload.get("content")
+    if raw_b64:
+        try:
+            raw_bytes = base64.b64decode(raw_b64, validate=True)
+        except Exception as exc:
+            raise ValueError("Invalid 'content_base64' payload.") from exc
+    elif isinstance(raw_text, str):
+        raw_bytes = raw_text.encode("utf-8")
+    else:
+        raise ValueError("Provide either 'content_base64' or UTF-8 'content'.")
+
+    category = str(payload.get("category") or "general").strip()
+    description = str(payload.get("description") or "").strip()
+    if Path(filename).suffix.lower() == ".csv":
+        ingested = sources.ingest_csv(filename, raw_bytes, description=description)
+    else:
+        ingested = sources.ingest_document(filename, raw_bytes, category=category)
+
+    return {
+        "status": "ok",
+        "ingested": ingested,
+        "sources": sources.list_sources(),
+        "dictionary": sources.get_data_dictionary(),
+    }
+
+
+@app.route("/api/dictionary", methods=("PUT",))
+def api_update_dictionary(ctx: RequestContext) -> Dict[str, Any]:
+    payload = ctx.json(default={}) or {}
+    entry = sources.update_dictionary_entry(
+        table_name=str(payload.get("table_name") or ""),
+        column_name=str(payload.get("column_name") or ""),
+        description=str(payload.get("description") or ""),
+        aliases=str(payload.get("aliases") or ""),
+    )
+    return {"status": "ok", "entry": entry}
 
 
 def get_state() -> Dict[str, Any]:
@@ -258,6 +426,7 @@ def invoke(state: Dict[str, Any], config: Optional[Dict[str, Any]] = None) -> Di
             result["response"] = fallback_text
             result["final_output"] = fallback_text
 
+        result["artifacts"] = extract_answer_artifacts(result)
         sanitized = post_llm.sanitize_output(result)
         result["guardrail_verified"] = True
         result["guardrail_blocked"] = False

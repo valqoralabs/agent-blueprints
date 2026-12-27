@@ -19,6 +19,7 @@ from agent.domain.rules import compute_kpis, evaluate_record, evaluate_records
 from infra.config import RuntimeConfig, load_config
 from infra.database import DatabaseAdapter, get_database
 from infra.memory import MemoryAdapter, get_memory
+from infra.sources import SourcesStore
 
 init_otel_telemetry(service_name="mcp-server")
 
@@ -77,6 +78,40 @@ TOOLS_SPEC: List[Dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "list_data_sources",
+        "description": "List active structured tables (inbuilt + uploaded CSV) and indexed unstructured documents.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "get_data_dictionary",
+        "description": "Return auto-profiled column schemas, sample values, descriptions, and business aliases.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "table_name": {"type": "string", "description": "Optional table name filter."},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "search_documents",
+        "description": "Search indexed unstructured documents and return cited excerpts with filenames and sections.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Keywords or question to search across indexed documents."},
+                "category": {"type": "string", "description": "Optional document category filter."},
+                "limit": {"type": "integer", "default": 5, "description": "Maximum cited chunks to return."},
+            },
+            "required": ["query"],
             "additionalProperties": False,
         },
     },
@@ -149,6 +184,7 @@ def execute_tool(
             sql = str(args.get("sql") or "").strip()
             limit = max(1, min(int(args.get("limit", 50)), 200))
             res = database.execute_safe_query(sql, max_rows=limit)
+            res["query"] = sql
             res["provenance"] = "Domain Data"
             return res
 
@@ -170,6 +206,42 @@ def execute_tool(
                     "transport": cfg.mcp.transport,
                     "tools": [t["name"] for t in TOOLS_SPEC],
                 },
+            }
+
+        if name == "list_data_sources":
+            src = SourcesStore(cfg)
+            summary = src.list_sources()
+            return {
+                "status": "SUCCESS",
+                "provenance": "Domain Data",
+                **summary,
+            }
+
+        if name == "get_data_dictionary":
+            src = SourcesStore(cfg)
+            tname = str(args.get("table_name") or "").strip()
+            entries = src.get_data_dictionary(table_name=tname)
+            return {
+                "status": "SUCCESS",
+                "provenance": "Domain Data",
+                "count": len(entries),
+                "entries": entries,
+            }
+
+        if name == "search_documents":
+            src = SourcesStore(cfg)
+            query = str(args.get("query") or "").strip()
+            if not query:
+                raise ValueError("Parameter 'query' is required.")
+            cat = str(args.get("category") or "").strip()
+            limit = max(1, min(int(args.get("limit", 5)), 20))
+            citations = src.search_documents(query, category=cat, limit=limit)
+            return {
+                "status": "SUCCESS",
+                "provenance": "Indexed Documents",
+                "query": query,
+                "count": len(citations),
+                "citations": citations,
             }
 
         status = "ERROR"
