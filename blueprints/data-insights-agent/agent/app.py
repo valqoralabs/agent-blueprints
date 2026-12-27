@@ -164,7 +164,7 @@ def extract_answer_artifacts(result: Dict[str, Any]) -> Dict[str, Any]:
                 seen_cite_keys.add(cid)
                 citations.append(
                     {
-                        "citation_key": str(c.get("citation_key") or f"[{len(citations) + 1}]"),
+                        "citation_key": f"[{len(citations) + 1}]",
                         "doc_id": str(c.get("doc_id") or ""),
                         "filename": str(c.get("filename") or "document"),
                         "section": str(c.get("section") or "Excerpt"),

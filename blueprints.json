@@ -45,7 +45,7 @@
       "default_slug": "data-insights-agent",
       "framework": "valqora-sdk",
       "tags": ["analytics", "text-to-sql", "rag", "tool-trace"],
-      "highlights": ["Split-inspector UI with clickable Tool Chain", "Hybrid read-only SQL + cited document search", "Editable Data Dictionary & domain packs"]
+      "highlights": ["Split-inspector UI with collapsed Tools toggle", "Hybrid read-only SQL + cited PDF/DOCX search", "Editable Data Dictionary & bring-your-own docs"]
     }
   ]
 }

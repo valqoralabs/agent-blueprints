@@ -57,18 +57,6 @@ def _summarize_tool_result(name: str, result: Any, error: str = "") -> str:
         return f"{result.get('count', len(result.get('entries') or []))} column definition(s)"
     if name == "list_data_sources":
         return f"{len(result.get('tables') or [])} tables, {len(result.get('documents') or [])} documents"
-    if name == "fetch_live_fx_rates":
-        rates = result.get("rates") or {}
-        if "NGN" in rates:
-            return f"1 {result.get('base', 'USD')} = {rates['NGN']} NGN"
-        return str(result.get("status") or "OK")
-    if name == "fetch_city_weather":
-        return f"{result.get('city', '')}: {result.get('advisory', result.get('status', 'OK'))}"
-    if name == "check_openfda_recalls":
-        return f"{result.get('active_recalls_count', 0)} active recall(s)"
-    if name == "query_nibss_tsq":
-        tx = result.get("transaction")
-        return f"{tx.get('status', 'found')}" if isinstance(tx, dict) else "Not found"
     return str(result.get("status") or "OK")
 
 
@@ -285,22 +273,6 @@ class MCPClient:
         def search_documents(query: str, category: str = "", limit: int = 5) -> Dict[str, Any]:
             return client.call_tool("search_documents", {"query": query, "category": category, "limit": limit})
 
-        @tool(name="fetch_live_fx_rates", description="Fetch live FX rates (NGN, USD, GBP, EUR).")
-        def fetch_live_fx_rates(base: str = "USD") -> Dict[str, Any]:
-            return client.call_tool("fetch_live_fx_rates", {"base": base})
-
-        @tool(name="query_nibss_tsq", description="Query NIP/POS transaction status and EDMS SLA deadline.")
-        def query_nibss_tsq(tx_ref: str) -> Dict[str, Any]:
-            return client.call_tool("query_nibss_tsq", {"tx_ref": tx_ref})
-
-        @tool(name="fetch_city_weather", description="Fetch live weather & dispatch advisory for a Nigerian hub.")
-        def fetch_city_weather(city: str = "Lagos") -> Dict[str, Any]:
-            return client.call_tool("fetch_city_weather", {"city": city})
-
-        @tool(name="check_openfda_recalls", description="Check FDA Drug Enforcement feed for active recalls.")
-        def check_openfda_recalls(drug_name: str, limit: int = 5) -> Dict[str, Any]:
-            return client.call_tool("check_openfda_recalls", {"drug_name": drug_name, "limit": limit})
-
         return {
             "list_records": list_records,
             "get_record": get_record,
@@ -310,8 +282,4 @@ class MCPClient:
             "list_data_sources": list_data_sources,
             "get_data_dictionary": get_data_dictionary,
             "search_documents": search_documents,
-            "fetch_live_fx_rates": fetch_live_fx_rates,
-            "query_nibss_tsq": query_nibss_tsq,
-            "fetch_city_weather": fetch_city_weather,
-            "check_openfda_recalls": check_openfda_recalls,
         }
