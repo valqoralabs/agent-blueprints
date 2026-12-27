@@ -1,0 +1,132 @@
+import React, { useRef } from 'react';
+import { Upload } from 'lucide-react';
+import type { SourcesResponse } from '../lib/api';
+
+interface DataViewProps {
+  sources: SourcesResponse | null;
+  uploadNotice: string | null;
+  onAttachFile: (file: File) => void;
+}
+
+export const DataView: React.FC<DataViewProps> = ({
+  sources,
+  uploadNotice,
+  onAttachFile,
+}) => {
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  return (
+    <div className="max-w-5xl mx-auto px-6 py-8 space-y-6">
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <h1 className="text-[16px] font-semibold" style={{ color: 'var(--bp-ink)' }}>
+            Connected Data &amp; Documents
+          </h1>
+          <p className="text-[12.5px] mt-0.5" style={{ color: 'var(--bp-ink-muted)' }}>
+            Read-only relational tables paired with indexed policy and reference documents.
+          </p>
+        </div>
+        <div>
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".csv,.xlsx,.pdf,.docx,.md,.markdown,.txt"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) onAttachFile(f);
+              e.target.value = '';
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            className="bp-btn-primary"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            Upload File
+          </button>
+        </div>
+      </div>
+
+      {uploadNotice && (
+        <div
+          className="px-3 py-2 text-[12px] border bp-radius"
+          style={{
+            borderColor: 'var(--bp-border)',
+            backgroundColor: 'var(--bp-surface)',
+            color: 'var(--bp-ink-2)',
+          }}
+        >
+          {uploadNotice}
+        </div>
+      )}
+
+      <div className="border bp-radius overflow-hidden" style={{ borderColor: 'var(--bp-border)' }}>
+        <div
+          className="px-3 py-2 border-b text-[11px] font-semibold uppercase tracking-[0.04em]"
+          style={{
+            borderColor: 'var(--bp-border)',
+            backgroundColor: 'var(--bp-surface)',
+            color: 'var(--bp-ink-muted)',
+          }}
+        >
+          Structured Tables ({sources?.tables.length ?? 0})
+        </div>
+        <table className="bp-table">
+          <thead>
+            <tr>
+              <th>Table</th>
+              <th>Origin</th>
+              <th className="text-right">Rows</th>
+              <th className="text-right">Columns</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(sources?.tables || []).map((t) => (
+              <tr key={t.table_name}>
+                <td className="bp-mono" style={{ color: 'var(--bp-ink)' }}>{t.table_name}</td>
+                <td>{t.origin}</td>
+                <td className="bp-tabnum text-right">{t.row_count.toLocaleString()}</td>
+                <td className="bp-tabnum text-right">{t.column_count}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="border bp-radius overflow-hidden" style={{ borderColor: 'var(--bp-border)' }}>
+        <div
+          className="px-3 py-2 border-b text-[11px] font-semibold uppercase tracking-[0.04em]"
+          style={{
+            borderColor: 'var(--bp-border)',
+            backgroundColor: 'var(--bp-surface)',
+            color: 'var(--bp-ink-muted)',
+          }}
+        >
+          Indexed Documents ({sources?.documents.length ?? 0})
+        </div>
+        <table className="bp-table">
+          <thead>
+            <tr>
+              <th>Filename</th>
+              <th>Category</th>
+              <th className="text-right">Chunks</th>
+              <th className="text-right">Characters</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(sources?.documents || []).map((d) => (
+              <tr key={d.doc_id}>
+                <td className="bp-mono" style={{ color: 'var(--bp-ink)' }}>{d.filename}</td>
+                <td>{d.category}</td>
+                <td className="bp-tabnum text-right">{d.chunk_count}</td>
+                <td className="bp-tabnum text-right">{d.char_count.toLocaleString()}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};

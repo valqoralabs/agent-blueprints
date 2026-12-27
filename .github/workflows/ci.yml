@@ -70,6 +70,7 @@ jobs:
           - blueprints/customer-support-triage
           - blueprints/invoice-approval-auditor
           - blueprints/field-ticket-auditor
+          - blueprints/data-insights-agent
     steps:
       - uses: actions/checkout@v4
 
@@ -346,6 +347,7 @@ jobs:
           - blueprints/customer-support-triage
           - blueprints/invoice-approval-auditor
           - blueprints/field-ticket-auditor
+          - blueprints/data-insights-agent
     steps:
       - uses: actions/checkout@v4
 

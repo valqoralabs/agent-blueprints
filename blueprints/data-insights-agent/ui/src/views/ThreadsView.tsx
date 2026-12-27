@@ -1,0 +1,315 @@
+import React, { useRef, useState } from 'react';
+import { Plus } from 'lucide-react';
+import type {
+  AnswerArtifacts,
+  DictionaryEntry,
+  ToolTraceStep,
+} from '../lib/api';
+import { DataTableInline } from '../components/DataTableInline';
+import { InspectorPanel, type InspectorTab } from '../components/InspectorPanel';
+import { ToolChainBar } from '../components/ToolChainBar';
+
+export interface ThreadMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  artifacts?: AnswerArtifacts;
+  tool_trace?: ToolTraceStep[];
+}
+
+interface ThreadsViewProps {
+  messages: ThreadMessage[];
+  busy: boolean;
+  uploadNotice: string | null;
+  dictionary: DictionaryEntry[];
+  onSend: (prompt: string) => void;
+  onAttachFile: (file: File) => void;
+}
+
+function renderInlineMarkdown(
+  text: string,
+  onClickCite: (idx: number) => void,
+): React.ReactNode[] {
+  const parts: React.ReactNode[] = [];
+  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`|\[\d+\])/g;
+  let last = 0;
+  let match: RegExpExecArray | null;
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > last) parts.push(text.slice(last, match.index));
+    const tok = match[0];
+    if (tok.startsWith('**') && tok.endsWith('**')) {
+      parts.push(
+        <strong key={match.index} style={{ color: 'var(--bp-ink)', fontWeight: 600 }}>
+          {tok.slice(2, -2)}
+        </strong>,
+      );
+    } else if (tok.startsWith('`') && tok.endsWith('`')) {
+      parts.push(
+        <code
+          key={match.index}
+          className="bp-mono text-[12px] px-1 py-0.5 bp-radius"
+          style={{ backgroundColor: 'var(--bp-surface)', color: 'var(--bp-ink)' }}
+        >
+          {tok.slice(1, -1)}
+        </code>,
+      );
+    } else if (tok.startsWith('[') && tok.endsWith(']')) {
+      const idx = Math.max(0, Number(tok.slice(1, -1)) - 1);
+      parts.push(
+        <button
+          key={match.index}
+          type="button"
+          className="bp-cite-link"
+          onClick={() => onClickCite(idx)}
+        >
+          {tok}
+        </button>,
+      );
+    }
+    last = match.index + tok.length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
+
+export const ThreadsView: React.FC<ThreadsViewProps> = ({
+  messages,
+  busy,
+  uploadNotice,
+  dictionary,
+  onSend,
+  onAttachFile,
+}) => {
+  const [draft, setDraft] = useState('');
+  const [selectedMsgId, setSelectedMsgId] = useState<string | null>(null);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('citation');
+  const [selectedCiteIdx, setSelectedCiteIdx] = useState(0);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const assistantMsgs = messages.filter((m) => m.role === 'assistant');
+  const activeMsg =
+    assistantMsgs.find((m) => m.id === selectedMsgId) ||
+    assistantMsgs[assistantMsgs.length - 1];
+
+  const activeArtifacts = activeMsg?.artifacts;
+  const activeTrace = activeMsg?.tool_trace || activeArtifacts?.tool_trace || [];
+  const activeCharts = activeArtifacts?.charts || [];
+  const activeCitations = activeArtifacts?.citations || [];
+  const activeSql = activeArtifacts?.sql_queries || [];
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = draft.trim();
+    if (!q || busy) return;
+    setDraft('');
+    onSend(q);
+  };
+
+  return (
+    <div
+      className="grid h-[calc(100vh-44px)] overflow-hidden"
+      style={{ gridTemplateColumns: '62% 38%' }}
+    >
+      {/* Left 62% — Clean AIP Thread Column */}
+      <section
+        className="flex flex-col justify-between h-full border-r overflow-hidden"
+        style={{ borderColor: 'var(--bp-border)', backgroundColor: 'var(--bp-bg)' }}
+      >
+        <div className="flex-1 overflow-y-auto px-9 py-7 space-y-6">
+          {messages.length === 0 && (
+            <div className="max-w-lg pt-12 space-y-2">
+              <h1 className="text-[18px] font-semibold tracking-[-0.01em]" style={{ color: 'var(--bp-ink)' }}>
+                Ask across structured data and documents
+              </h1>
+              <p className="text-[13px] leading-[1.6]" style={{ color: 'var(--bp-ink-muted)' }}>
+                Query connected tables via read-only SQL, search uploaded PDFs and policy documents, or attach CSV and Excel files below. Every answer includes citations, SQL, and its full tool trace.
+              </p>
+            </div>
+          )}
+
+          {messages.map((msg) => {
+            if (msg.role === 'user') {
+              return (
+                <div
+                  key={msg.id}
+                  className="border-l-2 pl-3.5 py-0.5 text-[14px] font-medium"
+                  style={{ borderLeftColor: 'var(--bp-ink)', color: 'var(--bp-ink)' }}
+                >
+                  {msg.content}
+                </div>
+              );
+            }
+
+            const trace = msg.tool_trace || msg.artifacts?.tool_trace || [];
+            const tables = msg.artifacts?.tables || [];
+            const citations = msg.artifacts?.citations || [];
+
+            return (
+              <div
+                key={msg.id}
+                onClick={() => setSelectedMsgId(msg.id)}
+                className="space-y-4 cursor-default"
+              >
+                {trace.length > 0 && (
+                  <ToolChainBar
+                    trace={trace}
+                    onInspectTools={() => {
+                      setSelectedMsgId(msg.id);
+                      setInspectorTab('tools');
+                    }}
+                  />
+                )}
+
+                <div className="space-y-2.5">
+                  {msg.content.split(/\n{2,}/).map((para, pIdx) => {
+                    const trimmed = para.trim();
+                    if (!trimmed) return null;
+                    if (trimmed.startsWith('- ')) {
+                      return (
+                        <ul key={pIdx} className="list-disc pl-5 space-y-1 text-[13.5px]" style={{ color: 'var(--bp-ink-2)' }}>
+                          {trimmed.split('\n').map((ln, lIdx) => (
+                            <li key={lIdx}>
+                              {renderInlineMarkdown(ln.replace(/^-\s+/, ''), (cIdx) => {
+                                setSelectedMsgId(msg.id);
+                                setSelectedCiteIdx(cIdx);
+                                setInspectorTab('citation');
+                              })}
+                            </li>
+                          ))}
+                        </ul>
+                      );
+                    }
+                    return (
+                      <p key={pIdx} className="text-[13.5px] leading-[1.62]" style={{ color: 'var(--bp-ink-2)' }}>
+                        {renderInlineMarkdown(trimmed, (cIdx) => {
+                          setSelectedMsgId(msg.id);
+                          setSelectedCiteIdx(cIdx);
+                          setInspectorTab('citation');
+                        })}
+                      </p>
+                    );
+                  })}
+                </div>
+
+                {tables.map((t, tIdx) => (
+                  <DataTableInline key={tIdx} table={t} />
+                ))}
+
+                {(citations.length > 0 || (msg.artifacts?.sql_queries?.length || 0) > 0) && (
+                  <div
+                    className="pt-2 border-t flex items-center gap-4 text-[11.5px]"
+                    style={{ borderColor: 'var(--bp-divider-soft)', color: 'var(--bp-ink-muted)' }}
+                  >
+                    {citations.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedMsgId(msg.id);
+                          setSelectedCiteIdx(0);
+                          setInspectorTab('citation');
+                        }}
+                        className="bg-transparent border-0 p-0 cursor-pointer text-[11.5px]"
+                        style={{ color: 'var(--bp-ink-muted)' }}
+                      >
+                        <span className="bp-cite-link mr-1">[1]</span>
+                        {citations[0].filename}
+                      </button>
+                    )}
+                    {(msg.artifacts?.sql_queries?.length || 0) > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedMsgId(msg.id);
+                          setInspectorTab('sql');
+                        }}
+                        className="ml-auto bg-transparent border-0 p-0 cursor-pointer text-[11.5px]"
+                        style={{ color: 'var(--bp-ink-muted)' }}
+                      >
+                        ▸ View SQL
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          {busy && (
+            <div className="text-[12.5px] bp-mono" style={{ color: 'var(--bp-ink-muted)' }}>
+              Running query and searching sources…
+            </div>
+          )}
+        </div>
+
+        <div className="px-9 pb-6 pt-2 shrink-0">
+          {uploadNotice && (
+            <div
+              className="mb-2 px-3 py-1.5 text-[11.5px] border bp-radius"
+              style={{
+                borderColor: 'var(--bp-border)',
+                backgroundColor: 'var(--bp-surface)',
+                color: 'var(--bp-ink-2)',
+              }}
+            >
+              {uploadNotice}
+            </div>
+          )}
+          <form
+            onSubmit={handleSubmit}
+            className="flex items-center gap-2.5 border bp-radius px-3 py-2"
+            style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)' }}
+          >
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".csv,.xlsx,.pdf,.docx,.md,.markdown,.txt"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) onAttachFile(f);
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => fileRef.current?.click()}
+              title="Attach CSV, XLSX, PDF, or DOCX"
+              className="w-[22px] h-[22px] border bp-radius flex items-center justify-center shrink-0 cursor-pointer"
+              style={{
+                borderColor: 'var(--bp-border)',
+                backgroundColor: 'var(--bp-surface)',
+                color: 'var(--bp-ink-2)',
+              }}
+            >
+              <Plus className="w-3.5 h-3.5" />
+            </button>
+            <input
+              type="text"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder="Ask a question or attach CSV, XLSX, PDF, or DOCX…"
+              className="flex-1 bg-transparent border-0 text-[13px] focus:outline-none"
+              style={{ color: 'var(--bp-ink)' }}
+            />
+            <button type="submit" disabled={busy || !draft.trim()} className="bp-btn-primary">
+              Run
+            </button>
+          </form>
+        </div>
+      </section>
+
+      {/* Right 38% — Flat Blueprint Inspector */}
+      <InspectorPanel
+        activeTab={inspectorTab}
+        onTabChange={setInspectorTab}
+        toolTrace={activeTrace}
+        charts={activeCharts}
+        citations={activeCitations}
+        selectedCitationIdx={selectedCiteIdx}
+        onSelectCitation={setSelectedCiteIdx}
+        sqlQueries={activeSql}
+        dictionary={dictionary}
+      />
+    </div>
+  );
+};

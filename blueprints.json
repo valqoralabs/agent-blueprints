@@ -35,6 +35,17 @@
       "framework": "valqora-sdk",
       "tags": ["operations", "energy", "rate-audit"],
       "highlights": ["Contract rate-sheet line verification", "AFE / PO cap & duplicate charge checks", "Supervisor sign-off with variance receipts"]
+    },
+    {
+      "id": "data-insights-agent",
+      "name": "Data Insights Agent",
+      "category": "Analytics",
+      "summary": "White-label conversational analytics over live PostgreSQL, CSV/Excel uploads, and indexed policy documents with full tool-chain transparency.",
+      "subdir": "blueprints/data-insights-agent",
+      "default_slug": "data-insights-agent",
+      "framework": "valqora-sdk",
+      "tags": ["analytics", "text-to-sql", "rag", "tool-trace"],
+      "highlights": ["Split-inspector UI with clickable Tool Chain", "Hybrid read-only SQL + cited document search", "Editable Data Dictionary & domain packs"]
     }
   ]
 }
