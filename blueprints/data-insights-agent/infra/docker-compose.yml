@@ -1,0 +1,47 @@
+services:
+  agent:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      VALQORA_ENTRYPOINT: agent.py:app
+      VALQORA_PORT: "8080"
+      VALQORA_API_KEY: ${VALQORA_API_KEY:-dev-local-key}
+      VALQORA_GATEWAY_URL: ${VALQORA_GATEWAY_URL:-http://host.docker.internal:4000}
+      VALQORA_AGENT_MODE: ${VALQORA_AGENT_MODE:-hitl-approval}
+      VALQORA_DATA_PROVIDER: ${VALQORA_DATA_PROVIDER:-inbuilt}
+      VALQORA_MEMORY_PROVIDER: ${VALQORA_MEMORY_PROVIDER:-inbuilt}
+      VALQORA_CUSTOMER_DB_DSN: ${VALQORA_CUSTOMER_DB_DSN:-}
+      VALQORA_AGENT_MEMORY_DSN: ${VALQORA_AGENT_MEMORY_DSN:-}
+    volumes:
+      - agent_data:/app/data
+
+  mcp-server:
+    build:
+      context: ..
+      dockerfile: mcp/Dockerfile
+    ports:
+      - "9090:9090"
+    environment:
+      VALQORA_DATA_PROVIDER: ${VALQORA_DATA_PROVIDER:-inbuilt}
+      VALQORA_CUSTOMER_DB_DSN: ${VALQORA_CUSTOMER_DB_DSN:-}
+    volumes:
+      - agent_data:/app/data
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["external"]
+    environment:
+      POSTGRES_USER: valqora
+      POSTGRES_PASSWORD: valqora_local_dev
+      POSTGRES_DB: valqora_agent
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+
+volumes:
+  agent_data:
+  pg_data:

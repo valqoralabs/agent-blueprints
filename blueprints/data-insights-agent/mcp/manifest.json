@@ -1,0 +1,37 @@
+{
+  "$schema": "https://valqora.com/schemas/v1/mcp-manifest.json",
+  "name": "data-insights-mcp-server",
+  "version": "1.2.0",
+  "transports": {
+    "stdio": {
+      "command": "python3",
+      "args": ["-m", "mcp.server", "--stdio"]
+    },
+    "sse": {
+      "enabled": true,
+      "sse_endpoint": "/sse",
+      "messages_endpoint": "/messages",
+      "rpc_endpoint": "/mcp",
+      "port": 9090
+    }
+  },
+  "tools": [
+    {"name": "list_records", "description": "List operational records from the active data provider.", "permissions": ["db:read"]},
+    {"name": "get_record", "description": "Retrieve a single record by exact ID with rule evaluation.", "permissions": ["db:read", "rules:evaluate"]},
+    {"name": "evaluate_domain_rules", "description": "Run deterministic 0-LLM rule evaluation.", "permissions": ["db:read", "rules:evaluate"]},
+    {"name": "query_domain_sql", "description": "Execute a validated read-only SELECT/WITH/EXPLAIN SQL query.", "permissions": ["db:read"]},
+    {"name": "get_runtime_status", "description": "Inspect active runtime configuration.", "permissions": ["runtime:read"]},
+    {"name": "list_data_sources", "description": "List structured tables (Postgres/CSV/XLSX) and indexed documents.", "permissions": ["db:read", "docs:read"]},
+    {"name": "get_data_dictionary", "description": "Return column schemas, samples, descriptions, and business aliases.", "permissions": ["db:read"]},
+    {"name": "search_documents", "description": "Search indexed unstructured documents and return cited excerpts.", "permissions": ["docs:read"]},
+    {"name": "fetch_live_fx_rates", "description": "Fetch live FX rates (USD/GBP/EUR/NGN) via open.er-api.com.", "permissions": ["net:read"]},
+    {"name": "query_nibss_tsq", "description": "Check simulated NIBSS TSQ status & EDMS SLA deadline for a transaction ref.", "permissions": ["db:read"]},
+    {"name": "fetch_city_weather", "description": "Fetch live weather conditions for Nigerian logistics hubs via Open-Meteo.", "permissions": ["net:read"]},
+    {"name": "check_openfda_recalls", "description": "Query FDA drug enforcement feed for active recalls matching a drug name.", "permissions": ["net:read"]}
+  ],
+  "security": {
+    "zero_secrets": true,
+    "read_only_sql": true,
+    "max_payload_bytes": 15728640
+  }
+}
