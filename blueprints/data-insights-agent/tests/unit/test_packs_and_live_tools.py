@@ -200,3 +200,24 @@ def test_external_profile_omits_empty_inbuilt_tables(tmp_path: Path) -> None:
     assert "src_uploads" in names
     assert "records" not in names
     assert "trend_metrics" not in names
+
+
+def test_invoke_binds_thread_id_from_ui_context() -> None:
+    import importlib
+    import sys
+
+    importlib.import_module("agent.app")
+    app_mod = sys.modules["agent.app"]
+
+    captured: dict = {}
+
+    def fake_orig_invoke(state, config=None):
+        captured["state"] = dict(state)
+        captured["config"] = config
+        return {"response": "ok", "final_output": "ok", "llm_fallback": False, "thread_id": state.get("thread_id")}
+
+    with patch.object(app_mod, "_orig_invoke", side_effect=fake_orig_invoke):
+        res = app_mod.invoke({"user_prompt": "hello", "ui_context": {"thread_id": "thr-ctx-1"}})
+    assert res["thread_id"] == "thr-ctx-1"
+    assert captured["state"]["thread_id"] == "thr-ctx-1"
+    assert captured["config"]["configurable"]["thread_id"] == "thr-ctx-1"

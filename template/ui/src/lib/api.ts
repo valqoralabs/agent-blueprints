@@ -244,6 +244,7 @@ export async function executeAgentAction(payload: {
 }
 
 export async function askAgent(prompt: string, threadId: string): Promise<AskResponse> {
+  const payload = threadId ? { prompt, ui_context: { thread_id: threadId } } : { prompt };
   const res = await fetch('./ask', {
     method: 'POST',
     headers: {
@@ -251,7 +252,7 @@ export async function askAgent(prompt: string, threadId: string): Promise<AskRes
       Accept: 'application/json',
       'X-Valqora-Thread-ID': threadId,
     },
-    body: JSON.stringify({ prompt, thread_id: threadId }),
+    body: JSON.stringify(payload),
   });
   return parseJson<AskResponse>(res);
 }
