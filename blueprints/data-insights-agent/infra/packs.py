@@ -136,12 +136,17 @@ def seed_pack_documents_and_glossary(sources_store, pack: DomainPack | None = No
                 else sources_store.list_sources().get("documents", [])
             )
             existing_names = {str(d.get("filename") or "").lower() for d in doc_rows}
-            for md_file in sorted(docs_path.glob("*.md")):
-                if md_file.name.lower() in existing_names:
+            supported_exts = {".pdf", ".docx", ".md", ".txt"}
+            doc_files = sorted(
+                p for p in docs_path.iterdir()
+                if p.is_file() and p.suffix.lower() in supported_exts
+            )
+            for doc_file in doc_files:
+                if doc_file.name.lower() in existing_names:
                     continue
                 sources_store.ingest_document(
-                    md_file.name,
-                    md_file.read_bytes(),
+                    doc_file.name,
+                    doc_file.read_bytes(),
                     category=active.id,
                 )
                 docs_indexed += 1

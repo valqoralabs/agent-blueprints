@@ -65,7 +65,11 @@ def _summarize_tool_result(name: str, result: Any, error: str = "") -> str:
     if name == "fetch_city_weather":
         return f"{result.get('city', '')}: {result.get('advisory', result.get('status', 'OK'))}"
     if name == "check_openfda_recalls":
-        return f"{result.get('active_recalls_count', 0)} active recall(s)"
+        notices = result.get("notices") or []
+        if notices:
+            ongoing = sum(1 for n in notices if isinstance(n, dict) and str(n.get("status") or "").lower() == "ongoing")
+            return f"{ongoing} ongoing ({len(notices)} total notice(s))"
+        return f"{result.get('active_recalls_count', 0)} recall notice(s)"
     if name == "query_nibss_tsq":
         tx = result.get("transaction")
         return f"{tx.get('status', 'found')}" if isinstance(tx, dict) else "Not found"

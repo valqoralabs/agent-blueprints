@@ -96,17 +96,48 @@ def test_ingest_docx_via_stdlib_and_reject_unsupported(tmp_path: Path) -> None:
             (
                 '<?xml version="1.0" encoding="UTF-8"?>'
                 '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-                '<w:body><w:p><w:r><w:t>Standard maintenance bulletin for turbine overhaul interval.</w:t></w:r></w:p></w:body>'
+                '<w:body>'
+                '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Turbine Maintenance Bulletin</w:t></w:r></w:p>'
+                '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Overhaul Schedule</w:t></w:r></w:p>'
+                '<w:p><w:r><w:t>Standard maintenance bulletin for turbine overhaul interval.</w:t></w:r></w:p>'
+                '<w:tbl>'
+                '<w:tr><w:tc><w:p><w:r><w:t>Component</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Hours</w:t></w:r></w:p></w:tc></w:tr>'
+                '<w:tr><w:tc><w:p><w:r><w:t>HotSectionBlade</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>24000</w:t></w:r></w:p></w:tc></w:tr>'
+                '</w:tbl>'
+                '</w:body>'
                 '</w:document>'
             ),
         )
     meta = store.ingest_document("bulletin.docx", buf.getvalue(), category="maintenance")
-    assert meta["chunk_count"] == 1
-    hits = store.search_documents("turbine overhaul")
-    assert any(h["filename"] == "bulletin.docx" for h in hits)
+    assert meta["chunk_count"] >= 1
+    hits = store.search_documents("HotSectionBlade 24000")
+    assert len(hits) >= 1
+    assert hits[0]["filename"] == "bulletin.docx"
+    assert hits[0]["section"] == "Overhaul Schedule"
+    assert "| HotSectionBlade | 24000 |" in hits[0]["excerpt"]
 
     with pytest.raises(ValueError, match="Unsupported"):
         store.ingest_document("payload.exe", b"mz", category="bad")
+
+
+def test_ingest_pdf_layout_mode_page_labels(tmp_path: Path) -> None:
+    from unittest.mock import MagicMock, patch
+
+    store = _make_store(tmp_path)
+    fake_page = MagicMock()
+    fake_page.extract_text.return_value = "Tier 1   NGN 50,000\nTier 2   NGN 200,000"
+    fake_reader = MagicMock()
+    fake_reader.pages = [fake_page]
+
+    with patch("pypdf.PdfReader", return_value=fake_reader):
+        meta = store.ingest_document("policy.pdf", b"%PDF-1.4 fake", category="policy")
+    assert meta["chunk_count"] == 1
+    fake_page.extract_text.assert_called_once_with(extraction_mode="layout")
+    hits = store.search_documents("NGN 200,000 Tier 2")
+    assert len(hits) >= 1
+    assert hits[0]["filename"] == "policy.pdf"
+    assert hits[0]["section"] == "Page 1"
+    assert "|" in hits[0]["excerpt"]
 
 
 def test_ingest_xlsx_multisheet_and_sql_queryable(tmp_path: Path) -> None:

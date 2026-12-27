@@ -106,26 +106,88 @@ def _coerce_value(val: str, col_type: str) -> Any:
     return s
 
 
+def _docx_element_text(el: ET.Element, ns: Dict[str, str]) -> str:
+    """Extract text inside a Word XML element preserving tabs and explicit line breaks."""
+    w_ns = f"{{{ns['w']}}}"
+    parts: List[str] = []
+    for node in el.iter():
+        tag = node.tag
+        if tag == f"{w_ns}t" and node.text:
+            parts.append(node.text)
+        elif tag == f"{w_ns}tab":
+            parts.append(" ")
+        elif tag == f"{w_ns}br":
+            parts.append("\n")
+    return "".join(parts).strip()
+
+
 def _extract_docx_text(raw_bytes: bytes) -> List[Tuple[str, str]]:
-    """Extract paragraph text from a `.docx` file using Python stdlib only."""
+    """Extract structured headings, paragraphs, and tables from a `.docx` file using Python stdlib only."""
     with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
         if "word/document.xml" not in zf.namelist():
             raise ValueError("Invalid .docx archive: missing word/document.xml")
         xml_bytes = zf.read("word/document.xml")
     root = ET.fromstring(xml_bytes)
     ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
-    paragraphs: List[str] = []
-    for p in root.findall(".//w:p", ns):
-        texts = [t.text for t in p.findall(".//w:t", ns) if t.text]
-        line = "".join(texts).strip()
-        if line:
-            paragraphs.append(line)
-    full_text = "\n\n".join(paragraphs)
+    w_ns = f"{{{ns['w']}}}"
+    body = root.find("w:body", ns)
+    blocks: List[str] = []
+    children = list(body) if body is not None else root.findall(".//w:p", ns)
+
+    for child in children:
+        if child.tag == f"{w_ns}p":
+            line = _docx_element_text(child, ns)
+            if not line:
+                continue
+            style_el = child.find("w:pPr/w:pStyle", ns)
+            style_val = (style_el.get(f"{w_ns}val") or "").strip().lower() if style_el is not None else ""
+            if style_val in ("title", "heading1", "heading 1"):
+                blocks.append(f"# {line}")
+            elif style_val in ("subtitle", "heading2", "heading 2"):
+                blocks.append(f"## {line}")
+            elif style_val in ("heading3", "heading 3", "heading4", "heading 4"):
+                blocks.append(f"### {line}")
+            else:
+                blocks.append(line)
+        elif child.tag == f"{w_ns}tbl":
+            table_rows: List[List[str]] = []
+            for tr in child.findall("w:tr", ns):
+                cells: List[str] = []
+                for tc in tr.findall("w:tc", ns):
+                    cell_parts = [
+                        _docx_element_text(p, ns)
+                        for p in tc.findall(".//w:p", ns)
+                    ]
+                    cell_txt = " ".join(cp for cp in cell_parts if cp).replace("\n", " ").replace("|", "/")
+                    cells.append(re.sub(r"\s{2,}", " ", cell_txt).strip())
+                if any(cells):
+                    table_rows.append(cells)
+            if table_rows:
+                md_lines = [f"| {' | '.join(table_rows[0])} |"]
+                md_lines.append(f"| {' | '.join('---' for _ in table_rows[0])} |")
+                for row in table_rows[1:]:
+                    md_lines.append(f"| {' | '.join(row)} |")
+                blocks.append("\n".join(md_lines))
+
+    full_text = "\n\n".join(blocks)
     return _chunk_markdown_or_text(full_text)
 
 
+def _normalize_pdf_layout_text(raw: str) -> str:
+    """Clean layout-mode PDF text while keeping multi-column/table structure readable."""
+    cleaned_lines: List[str] = []
+    for line in (raw or "").replace("\r\n", "\n").splitlines():
+        trimmed = line.rstrip()
+        if not trimmed.strip():
+            cleaned_lines.append("")
+            continue
+        compact = re.sub(r" {3,}", " | ", trimmed.strip())
+        cleaned_lines.append(compact)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(cleaned_lines)).strip()
+
+
 def _extract_pdf_text(raw_bytes: bytes) -> List[Tuple[str, str]]:
-    """Extract page-labeled text chunks from a PDF via optional pure-Python `pypdf`."""
+    """Extract page-labeled text chunks from a PDF via pure-Python `pypdf` layout mode."""
     try:
         from pypdf import PdfReader  # type: ignore
     except ImportError as exc:
@@ -133,14 +195,18 @@ def _extract_pdf_text(raw_bytes: bytes) -> List[Tuple[str, str]]:
     reader = PdfReader(io.BytesIO(raw_bytes))
     chunks: List[Tuple[str, str]] = []
     for page_idx, page in enumerate(reader.pages, start=1):
-        txt = (page.extract_text() or "").strip()
+        try:
+            raw_txt = page.extract_text(extraction_mode="layout") or ""
+        except TypeError:
+            raw_txt = page.extract_text() or ""
+        txt = _normalize_pdf_layout_text(raw_txt)
         if not txt:
             continue
         for sub_idx, part in enumerate(_split_text(txt, CHUNK_TARGET_CHARS), start=1):
             label = f"Page {page_idx}" if sub_idx == 1 else f"Page {page_idx} (part {sub_idx})"
             chunks.append((label, part))
     if not chunks:
-        raise ValueError("No extractable text found in PDF document.")
+        raise ValueError("No extractable text found in PDF document (scanned/image-only PDFs require OCR before upload).")
     return chunks
 
 
@@ -900,8 +966,8 @@ class SourcesStore:
         out: List[Dict[str, Any]] = []
         for idx, r in enumerate(rows, start=1):
             excerpt = str(r["content"]).strip()
-            if len(excerpt) > 380:
-                excerpt = excerpt[:377].rstrip() + "..."
+            if len(excerpt) > 750:
+                excerpt = excerpt[:747].rstrip() + "..."
             out.append(
                 {
                     "citation_key": f"[{idx}]",

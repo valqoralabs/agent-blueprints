@@ -34,9 +34,30 @@ def test_pack_doc_seeding_is_idempotent(tmp_path: Path) -> None:
     second = seed_pack_documents_and_glossary(store, PACKS["banking"])
     assert second["docs_indexed"] == 0
 
+    docs = [d["filename"] for d in store.list_documents()]
+    assert sum(1 for f in docs if f.endswith(".pdf")) == 2
+    assert sum(1 for f in docs if f.endswith(".docx")) == 2
+
     hits = store.search_documents("EDMS reversal deadline 24 hours", category="banking")
     assert len(hits) >= 1
-    assert hits[0]["filename"] == "nibss_edms_dispute_sla.md"
+    assert hits[0]["filename"] == "NIBSS_EDMS_Dispute_SLA.pdf"
+    assert "Page " in hits[0]["section"]
+
+    docx_hits = store.search_documents("goAML 24 hours XML", category="banking")
+    assert len(docx_hits) >= 1
+    assert docx_hits[0]["filename"] == "NFIU_goAML_STR_Playbook.docx"
+    assert docx_hits[0]["section"] != "Overview"
+
+
+def test_all_packs_seed_pdf_and_docx_documents(tmp_path: Path, monkeypatch) -> None:
+    for pack_id in ("banking", "retail_supply", "healthcare"):
+        monkeypatch.setenv("INSIGHTS_DOMAIN_PACK", pack_id)
+        store = _make_store(tmp_path / pack_id)
+        res = seed_pack_documents_and_glossary(store, PACKS[pack_id])
+        assert res["docs_indexed"] == 4
+        docs = [d["filename"] for d in store.list_documents()]
+        assert sum(1 for f in docs if f.endswith(".pdf")) == 2
+        assert sum(1 for f in docs if f.endswith(".docx")) == 2
 
 
 def test_env_pack_and_title_override(monkeypatch) -> None:
