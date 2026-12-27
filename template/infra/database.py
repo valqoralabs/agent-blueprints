@@ -247,19 +247,32 @@ class DatabaseAdapter:
                 conn.commit()
             self._initialized = True
 
-    def execute_safe_query(
+    def has_external_connector(self) -> bool:
+        """Return True when backed by a live external read-only DBConnector."""
+        return self.provider == "external" and self._connector is not None
+
+    def query_external_metadata(
+        self,
+        query: str,
+        params: Optional[Union[Sequence[Any], Dict[str, Any]]] = None,
+        max_rows: int = 500,
+    ) -> Dict[str, Any]:
+        """Run a read-only metadata query strictly against the external DBConnector."""
+        if not self.has_external_connector() or self._connector is None:
+            return {"status": "SKIPPED", "data": [], "rows_returned": 0}
+        validate_read_only_sql(query)
+        limit = max(1, min(int(max_rows or 500), 500))
+        return self._connector.execute_safe_query(query, params=params, max_rows=limit)
+
+    def execute_local_safe_query(
         self,
         query: str,
         params: Optional[Union[Sequence[Any], Dict[str, Any]]] = None,
         max_rows: Optional[int] = None,
     ) -> Dict[str, Any]:
-        """Execute a validated read-only SQL query against the active provider."""
+        """Execute a validated read-only SQL query strictly against local SQLite WAL."""
         validate_read_only_sql(query)
         limit = max(1, min(max_rows or self.max_rows, 500))
-
-        if self.provider == "external" and self._connector is not None:
-            return self._connector.execute_safe_query(query, params=params, max_rows=limit)
-
         t0 = time.perf_counter()
         with self._lock:
             with self._connect_sqlite() as conn:
@@ -274,6 +287,25 @@ class DatabaseAdapter:
             "data": rows,
             "safety": "READ_ONLY_VERIFIED",
         }
+
+    def execute_safe_query(
+        self,
+        query: str,
+        params: Optional[Union[Sequence[Any], Dict[str, Any]]] = None,
+        max_rows: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Execute a validated read-only SQL query against the active provider (or local SQLite for `src_*` uploads)."""
+        validate_read_only_sql(query)
+        limit = max(1, min(max_rows or self.max_rows, 500))
+
+        if self.provider == "external" and self._connector is not None:
+            # Uploaded CSV/XLSX tables live locally as `src_*` in SQLite WAL even when
+            # primary domain tables reside in an external Postgres database.
+            if re.search(r"\bsrc_[a-z0-9_]+\b", query, re.IGNORECASE):
+                return self.execute_local_safe_query(query, params=params, max_rows=limit)
+            return self._connector.execute_safe_query(query, params=params, max_rows=limit)
+
+        return self.execute_local_safe_query(query, params=params, max_rows=limit)
 
     def list_records(self, limit: int = 100) -> List[Dict[str, Any]]:
         if self.provider == "external" and self._connector is not None:

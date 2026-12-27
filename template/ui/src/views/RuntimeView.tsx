@@ -53,7 +53,12 @@ export const RuntimeView: React.FC<RuntimeViewProps> = ({
       const contentBase64 = btoa(binary);
       const res = await uploadSource({ filename: file.name, content_base64: contentBase64 });
       setSources({ status: 'OK', ...res.sources, dictionary: res.dictionary });
-      setUploadStatus(`Indexed ${file.name} successfully.`);
+      const sheetCount = Number((res.ingested as { sheets_ingested?: number } | undefined)?.sheets_ingested ?? 0);
+      setUploadStatus(
+        sheetCount > 1
+          ? `Indexed ${file.name} (${sheetCount} sheets) successfully.`
+          : `Indexed ${file.name} successfully.`,
+      );
     } catch (err) {
       setUploadStatus(`Upload failed: ${err instanceof Error ? err.message : 'error'}`);
     }
@@ -263,7 +268,7 @@ export const RuntimeView: React.FC<RuntimeViewProps> = ({
           <div>
             <h3 className="text-sm font-semibold text-slate-900">Data Sources &amp; Dictionary</h3>
             <p className="text-xs text-slate-500">
-              Upload structured CSV tables or unstructured documents (<code className="font-mono">.md, .txt, .docx, .pdf</code>) and annotate column meanings.
+              Upload structured <code className="font-mono">.csv/.xlsx</code> tables or unstructured documents (<code className="font-mono">.md, .txt, .docx, .pdf</code>) and annotate column meanings.
             </p>
           </div>
           <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium cursor-pointer">
@@ -271,7 +276,7 @@ export const RuntimeView: React.FC<RuntimeViewProps> = ({
             <span>Upload Source</span>
             <input
               type="file"
-              accept=".csv,.md,.markdown,.txt,.docx,.pdf"
+              accept=".csv,.xlsx,.md,.markdown,.txt,.docx,.pdf"
               className="hidden"
               onChange={(e) => void handleFileUpload(e.target.files?.[0] || null)}
             />

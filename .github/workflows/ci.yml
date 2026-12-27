@@ -187,7 +187,7 @@ jobs:
                   return json.loads(self.body.decode("utf-8"))
           def get_verified_user_email(ctx):
               return getattr(ctx, "user_email", "")
-          def register_route(app, path, fn=None, methods=("GET",)):
+          def register_route(app, path, fn=None, methods=("GET",), max_body_bytes=None):
               def _reg(f):
                   routes = getattr(app, "_custom_routes", None)
                   if routes is None:
@@ -202,8 +202,8 @@ jobs:
                   self.handlers = dict(handlers or {})
                   self.checkpointer = None
                   self._custom_routes = {}
-              def route(self, path, methods=("GET",)):
-                  return lambda fn: register_route(self, path, fn, methods=methods)
+              def route(self, path, methods=("GET",), max_body_bytes=None):
+                  return lambda fn: register_route(self, path, fn, methods=methods, max_body_bytes=max_body_bytes)
               def invoke(self, state, config=None):
                   s = dict(state or {})
                   tid = ((config or {}).get("configurable") or {}).get("thread_id") or s.get("thread_id")
