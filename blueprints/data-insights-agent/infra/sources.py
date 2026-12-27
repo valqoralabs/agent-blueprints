@@ -199,13 +199,30 @@ def _chunk_markdown_or_text(text: str) -> List[Tuple[str, str]]:
 class SourcesStore:
     """SQLite-WAL-backed store for uploaded CSV tables, Data Dictionary, and indexed documents."""
 
-    def __init__(self, config: Optional[RuntimeConfig] = None, db: Optional[Any] = None) -> None:
+    def __init__(
+        self,
+        config: Optional[RuntimeConfig] = None,
+        db: Optional[Any] = None,
+        *,
+        skip_default_seed: Optional[bool] = None,
+    ) -> None:
         self.config = config or load_config()
         self.db = db
         self.sqlite_path = self.config.resolve_path(self.config.data.sqlite_path)
+        if skip_default_seed is None:
+            try:
+                from infra.packs import get_active_pack
+
+                self._skip_default_seed = bool(get_active_pack().docs_dir)
+            except Exception:
+                self._skip_default_seed = False
+        else:
+            self._skip_default_seed = bool(skip_default_seed)
         self._lock = threading.RLock()
         self._fts_enabled = False
         self._initialized = False
+        self._ext_profile_cache: Optional[List[Dict[str, Any]]] = None
+        self._ext_profile_cache_ts: float = 0.0
         self._ensure_schema()
 
     def _connect(self) -> sqlite3.Connection:
@@ -267,7 +284,7 @@ class SourcesStore:
                     self._fts_enabled = False
 
                 doc_count = conn.execute("SELECT COUNT(*) FROM valqora_documents").fetchone()[0]
-                if doc_count == 0:
+                if doc_count == 0 and not self._skip_default_seed:
                     self._insert_document_locked(
                         conn,
                         filename=DEFAULT_SEED_DOC_NAME,
@@ -338,9 +355,30 @@ class SourcesStore:
         conn: sqlite3.Connection,
         existing: Dict[Tuple[str, str], Tuple[str, str]],
         ts: str,
+        *,
+        force: bool = False,
     ) -> List[Dict[str, Any]]:
         if self.db is None or not getattr(self.db, "has_external_connector", lambda: False)():
             return []
+        if (
+            not force
+            and self._ext_profile_cache is not None
+            and (time.monotonic() - self._ext_profile_cache_ts) < 30.0
+        ):
+            # Merge latest analyst descriptions/aliases into cached snapshot without hitting Postgres.
+            merged: List[Dict[str, Any]] = []
+            for tbl_entry in self._ext_profile_cache:
+                tname = tbl_entry["table_name"]
+                cols = [
+                    {
+                        **c,
+                        "description": existing.get((tname, c["column_name"]), ("", ""))[0],
+                        "aliases": existing.get((tname, c["column_name"]), ("", ""))[1],
+                    }
+                    for c in tbl_entry["columns"]
+                ]
+                merged.append({**tbl_entry, "columns": cols})
+            return merged
         try:
             tables_res = self.db.query_external_metadata(
                 """
@@ -396,17 +434,29 @@ class SourcesStore:
             except Exception:
                 row_count = 0
 
+            # Sample up to 25 rows in a single round-trip instead of 1 query per column.
+            samples_by_col: Dict[str, List[str]] = {}
+            try:
+                s_res = self.db.execute_safe_query(f'SELECT * FROM "{tbl}" LIMIT 25', max_rows=25)
+                for sr in (s_res.get("data") or []):
+                    if not isinstance(sr, dict):
+                        continue
+                    for cname, _ in cols_by_table.get(tbl, []):
+                        val = sr.get(cname)
+                        if val is None:
+                            continue
+                        bucket = samples_by_col.setdefault(cname, [])
+                        if len(bucket) >= 3:
+                            continue
+                        sval = str(val)[:64]
+                        if sval not in bucket:
+                            bucket.append(sval)
+            except Exception:
+                samples_by_col = {}
+
             col_list: List[Dict[str, Any]] = []
             for cname, ctype in cols_by_table.get(tbl, []):
-                samples: List[str] = []
-                try:
-                    s_res = self.db.execute_safe_query(
-                        f'SELECT DISTINCT "{cname}" AS v FROM "{tbl}" WHERE "{cname}" IS NOT NULL LIMIT 3',
-                        max_rows=3,
-                    )
-                    samples = [str(sr.get("v"))[:64] for sr in (s_res.get("data") or []) if isinstance(sr, dict)]
-                except Exception:
-                    samples = []
+                samples = samples_by_col.get(cname, [])
                 desc, aliases = existing.get((tbl, cname), ("", ""))
                 conn.execute(
                     """
@@ -438,6 +488,8 @@ class SourcesStore:
                     "origin": "external_postgres",
                 }
             )
+        self._ext_profile_cache = out
+        self._ext_profile_cache_ts = time.monotonic()
         return out
 
     def profile_tables(self) -> List[Dict[str, Any]]:
@@ -449,11 +501,21 @@ class SourcesStore:
                 (r["table_name"], r["column_name"]): (r["description"], r["aliases"])
                 for r in conn.execute("SELECT table_name, column_name, description, aliases FROM valqora_data_dictionary").fetchall()
             }
+            has_ext = self.db is not None and getattr(self.db, "has_external_connector", lambda: False)()
             ext_out = self._profile_external_tables(conn, existing, ts)
             ext_names = {t["table_name"] for t in ext_out}
+            if ext_out:
+                for stale_tbl in ("records", "trend_metrics"):
+                    if stale_tbl not in ext_names:
+                        conn.execute(
+                            "DELETE FROM valqora_data_dictionary WHERE table_name = ?",
+                            (stale_tbl,),
+                        )
             out: List[Dict[str, Any]] = list(ext_out)
             for tbl in table_names:
                 if not IDENTIFIER_RE.match(tbl):
+                    continue
+                if has_ext and not tbl.startswith("src_"):
                     continue
                 if tbl in ext_names and not tbl.startswith("src_"):
                     continue
@@ -549,8 +611,14 @@ class SourcesStore:
         col = str(column_name or "").strip()
         if not IDENTIFIER_RE.match(tbl) or not IDENTIFIER_RE.match(col):
             raise ValueError("Invalid table_name or column_name identifier.")
-        self.profile_tables()
         ts = _utc_iso()
+        with self._lock, self._connect() as conn:
+            existing = conn.execute(
+                "SELECT inferred_type, sample_values_json FROM valqora_data_dictionary WHERE table_name=? AND column_name=?",
+                (tbl, col),
+            ).fetchone()
+        if existing is None:
+            self.profile_tables()
         with self._lock, self._connect() as conn:
             existing = conn.execute(
                 "SELECT inferred_type, sample_values_json FROM valqora_data_dictionary WHERE table_name=? AND column_name=?",
@@ -847,6 +915,16 @@ class SourcesStore:
             )
         return out
 
+    def list_documents(self) -> List[Dict[str, Any]]:
+        """Return indexed unstructured documents without triggering external table profiling."""
+        with self._lock, self._connect() as conn:
+            return [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT doc_id, filename, category, mime_type, char_count, chunk_count, created_at FROM valqora_documents ORDER BY created_at DESC"
+                ).fetchall()
+            ]
+
     def list_sources(self) -> Dict[str, Any]:
         """Return structured tables, indexed documents, and dictionary summary."""
         tables = self.profile_tables()
@@ -866,13 +944,19 @@ class SourcesStore:
         }
 
 
-_SOURCES_SINGLETON: Optional[SourcesStore] = None
+_SOURCES_LOCK = threading.Lock()
+_SOURCES_CACHE: Dict[Tuple[str, str, int], SourcesStore] = {}
 
 
 def get_sources(config: Optional[RuntimeConfig] = None, db: Optional[Any] = None) -> SourcesStore:
-    global _SOURCES_SINGLETON
-    if config is not None or db is not None:
-        return SourcesStore(config or load_config(), db=db)
-    if _SOURCES_SINGLETON is None:
-        _SOURCES_SINGLETON = SourcesStore(load_config())
-    return _SOURCES_SINGLETON
+    cfg = config or load_config()
+    key = (cfg.data.provider, str(cfg.resolve_path(cfg.data.sqlite_path)), id(db) if db is not None else 0)
+    with _SOURCES_LOCK:
+        if key not in _SOURCES_CACHE:
+            _SOURCES_CACHE[key] = SourcesStore(cfg, db=db)
+        return _SOURCES_CACHE[key]
+
+
+def reset_sources_cache() -> None:
+    with _SOURCES_LOCK:
+        _SOURCES_CACHE.clear()

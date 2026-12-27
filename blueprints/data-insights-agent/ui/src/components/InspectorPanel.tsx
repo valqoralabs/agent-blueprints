@@ -21,6 +21,34 @@ interface InspectorPanelProps {
   dictionary: DictionaryEntry[];
 }
 
+function formatChartValue(val: number): string {
+  const abs = Math.abs(val);
+  if (abs >= 1e9) return `${(val / 1e9).toFixed(2)}B`;
+  if (abs >= 1e6) return `${(val / 1e6).toFixed(2)}M`;
+  if (abs >= 1e4) return `${(val / 1e3).toFixed(1)}K`;
+  return Number.isInteger(val)
+    ? val.toLocaleString()
+    : val.toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
+function renderExcerptText(text: string): React.ReactNode[] {
+  const parts: React.ReactNode[] = [];
+  const re = /(\*\*[^*]+\*\*)/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) parts.push(text.slice(last, m.index));
+    parts.push(
+      <strong key={m.index} style={{ color: 'var(--bp-ink)', fontWeight: 600 }}>
+        {m[0].slice(2, -2)}
+      </strong>,
+    );
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
+
 const MonochromeChart: React.FC<{ chart: AnswerChart }> = ({ chart }) => {
   const yKey = chart.y_keys[0];
   const rows = chart.data.slice(0, 10);
@@ -52,10 +80,10 @@ const MonochromeChart: React.FC<{ chart: AnswerChart }> = ({ chart }) => {
           {yKey}
         </span>
       </div>
-      <svg viewBox={`0 0 420 ${height}`} className="w-full h-auto">
+      <svg viewBox={`0 0 430 ${height}`} className="w-full h-auto">
         {rows.map((r, i) => {
           const val = Number(r[yKey] ?? 0);
-          const barW = Math.max(3, (Math.max(0, val) / maxVal) * 200);
+          const barW = Math.max(3, (Math.max(0, val) / maxVal) * 195);
           const y = 10 + i * rowH;
           const label = String(r[chart.x_key] ?? '');
           const shortLabel = label.length > 18 ? `${label.slice(0, 17)}…` : label;
@@ -79,9 +107,7 @@ const MonochromeChart: React.FC<{ chart: AnswerChart }> = ({ chart }) => {
                 fill="var(--bp-ink)"
                 className="bp-tabnum"
               >
-                {Number.isInteger(val)
-                  ? val.toLocaleString()
-                  : val.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                {formatChartValue(val)}
               </text>
             </g>
           );
@@ -292,7 +318,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         color: 'var(--bp-ink-2)',
                       }}
                     >
-                      “{activeCitation.excerpt}”
+                      “{renderExcerptText(activeCitation.excerpt)}”
                     </blockquote>
                   </>
                 )}

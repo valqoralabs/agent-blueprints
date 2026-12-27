@@ -130,10 +130,12 @@ def seed_pack_documents_and_glossary(sources_store, pack: DomainPack | None = No
     if active.docs_dir:
         docs_path = Path(AGENT_ROOT) / active.docs_dir
         if docs_path.is_dir():
-            existing_names = {
-                str(d.get("filename") or "").lower()
-                for d in sources_store.list_sources().get("documents", [])
-            }
+            doc_rows = (
+                sources_store.list_documents()
+                if hasattr(sources_store, "list_documents")
+                else sources_store.list_sources().get("documents", [])
+            )
+            existing_names = {str(d.get("filename") or "").lower() for d in doc_rows}
             for md_file in sorted(docs_path.glob("*.md")):
                 if md_file.name.lower() in existing_names:
                     continue

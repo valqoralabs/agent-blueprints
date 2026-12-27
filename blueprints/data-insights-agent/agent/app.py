@@ -100,6 +100,23 @@ def _infer_chart_from_rows(
     if not label_col or not numeric_cols:
         return None
     y_keys = numeric_cols[:2]
+    if len(y_keys) == 2:
+        max0 = max((abs(float(r.get(y_keys[0]) or 0)) for r in rows[:30]), default=0.0)
+        max1 = max((abs(float(r.get(y_keys[1]) or 0)) for r in rows[:30]), default=0.0)
+        if max0 > 0 and max1 > 0 and max(max0 / max1, max1 / max0) > 20.0:
+            pref_tokens = ("amount", "total", "value", "revenue", "cost", "ngn", "usd", "pct", "rate", "dos", "score")
+            c0_low, c1_low = y_keys[0].lower(), y_keys[1].lower()
+            c0_pref = any(t in c0_low for t in pref_tokens)
+            c1_pref = any(t in c1_low for t in pref_tokens)
+            if c1_pref and not c0_pref:
+                chosen = y_keys[1]
+            elif c0_pref and not c1_pref:
+                chosen = y_keys[0]
+            elif "count" in c0_low or "cnt" in c0_low:
+                chosen = y_keys[1]
+            else:
+                chosen = y_keys[0]
+            y_keys = [chosen]
     looks_temporal = any(k in label_col.lower() for k in ("date", "period", "month", "week", "year", "day", "time"))
     chart_type = "line" if looks_temporal else "bar"
     chart_data = []

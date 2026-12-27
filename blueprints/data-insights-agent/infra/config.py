@@ -144,7 +144,14 @@ def load_config(config_path: Optional[str] = None) -> RuntimeConfig:
     if mode not in VALID_MODES:
         raise ValueError(f"Invalid agent.mode '{mode}'. Expected one of: {sorted(VALID_MODES)}")
 
-    data_provider = (os.getenv("VALQORA_DATA_PROVIDER") or str(data_raw.get("provider", "inbuilt"))).strip().lower()
+    external_dsn_env = str(data_raw.get("external_dsn_env", "VALQORA_CUSTOMER_DB_DSN"))
+    explicit_provider = (os.getenv("VALQORA_DATA_PROVIDER") or "").strip().lower()
+    if explicit_provider:
+        data_provider = explicit_provider
+    elif (os.getenv(external_dsn_env) or "").strip():
+        data_provider = "external"
+    else:
+        data_provider = str(data_raw.get("provider", "inbuilt")).strip().lower()
     if data_provider not in VALID_PROVIDERS:
         raise ValueError(f"Invalid data.provider '{data_provider}'. Expected one of: {sorted(VALID_PROVIDERS)}")
 

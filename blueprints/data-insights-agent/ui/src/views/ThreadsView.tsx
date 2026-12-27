@@ -31,7 +31,7 @@ function renderInlineMarkdown(
   onClickCite: (idx: number) => void,
 ): React.ReactNode[] {
   const parts: React.ReactNode[] = [];
-  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`|\[\d+\])/g;
+  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`|\[\d+\]|\*[^*\n]+\*)/g;
   let last = 0;
   let match: RegExpExecArray | null;
   while ((match = tokenRe.exec(text)) !== null) {
@@ -65,11 +65,188 @@ function renderInlineMarkdown(
           {tok}
         </button>,
       );
+    } else if (tok.startsWith('*') && tok.endsWith('*')) {
+      parts.push(<em key={match.index}>{tok.slice(1, -1)}</em>);
     }
     last = match.index + tok.length;
   }
   if (last < text.length) parts.push(text.slice(last));
   return parts;
+}
+
+function parsePipeRow(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((cell) => cell.trim());
+}
+
+function isSeparatorRow(line: string): boolean {
+  const cells = parsePipeRow(line);
+  return cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+}
+
+function renderMarkdownBlocks(
+  content: string,
+  onClickCite: (idx: number) => void,
+): React.ReactNode[] {
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  const nodes: React.ReactNode[] = [];
+  let i = 0;
+  let key = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+
+    // Headings (#, ##, ###, ####)
+    const headingMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
+    if (headingMatch) {
+      const level = headingMatch[1].length;
+      nodes.push(
+        <h3
+          key={key++}
+          className={level <= 2 ? 'text-[14px] font-semibold pt-1.5 tracking-[-0.01em]' : 'text-[13px] font-semibold pt-1'}
+          style={{ color: 'var(--bp-ink)' }}
+        >
+          {renderInlineMarkdown(headingMatch[2], onClickCite)}
+        </h3>,
+      );
+      i += 1;
+      continue;
+    }
+
+    // GFM pipe tables
+    if (trimmed.includes('|') && i + 1 < lines.length && isSeparatorRow(lines[i + 1])) {
+      const headers = parsePipeRow(trimmed);
+      const alignments = parsePipeRow(lines[i + 1]).map((c) =>
+        c.endsWith(':') && !c.startsWith(':') ? 'text-right' : 'text-left',
+      );
+      i += 2;
+      const bodyRows: string[][] = [];
+      while (i < lines.length && lines[i].trim().includes('|') && lines[i].trim() !== '') {
+        bodyRows.push(parsePipeRow(lines[i]));
+        i += 1;
+      }
+      nodes.push(
+        <div
+          key={key++}
+          className="overflow-x-auto border bp-radius"
+          style={{ borderColor: 'var(--bp-border)', backgroundColor: 'var(--bp-bg)' }}
+        >
+          <table className="bp-table w-full text-[12.5px]">
+            <thead>
+              <tr>
+                {headers.map((h, hIdx) => (
+                  <th key={hIdx} className={alignments[hIdx] || 'text-left'}>
+                    {renderInlineMarkdown(h, onClickCite)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {bodyRows.map((row, rIdx) => (
+                <tr key={rIdx}>
+                  {headers.map((_, cIdx) => {
+                    const cls = alignments[cIdx] === 'text-right' ? 'text-right bp-tabnum' : '';
+                    return (
+                      <td key={cIdx} className={cls}>
+                        {renderInlineMarkdown(row[cIdx] ?? '', onClickCite)}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+      );
+      continue;
+    }
+
+    // Blockquotes
+    if (trimmed.startsWith('> ')) {
+      const quoteLines: string[] = [];
+      while (i < lines.length && lines[i].trim().startsWith('> ')) {
+        quoteLines.push(lines[i].trim().slice(2));
+        i += 1;
+      }
+      nodes.push(
+        <blockquote
+          key={key++}
+          className="border-l-2 pl-3 py-0.5 text-[12.5px] leading-[1.55]"
+          style={{ borderLeftColor: 'var(--bp-accent)', color: 'var(--bp-ink-2)' }}
+        >
+          {renderInlineMarkdown(quoteLines.join(' '), onClickCite)}
+        </blockquote>,
+      );
+      continue;
+    }
+
+    // Unordered list
+    if (/^[-*]\s+/.test(trimmed)) {
+      const items: string[] = [];
+      while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) {
+        items.push(lines[i].trim().replace(/^[-*]\s+/, ''));
+        i += 1;
+      }
+      nodes.push(
+        <ul key={key++} className="list-disc pl-5 space-y-1 text-[13.5px] leading-[1.55]" style={{ color: 'var(--bp-ink-2)' }}>
+          {items.map((item, idx) => (
+            <li key={idx}>{renderInlineMarkdown(item, onClickCite)}</li>
+          ))}
+        </ul>,
+      );
+      continue;
+    }
+
+    // Ordered list
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+        items.push(lines[i].trim().replace(/^\d+\.\s+/, ''));
+        i += 1;
+      }
+      nodes.push(
+        <ol key={key++} className="list-decimal pl-5 space-y-1 text-[13.5px] leading-[1.55]" style={{ color: 'var(--bp-ink-2)' }}>
+          {items.map((item, idx) => (
+            <li key={idx}>{renderInlineMarkdown(item, onClickCite)}</li>
+          ))}
+        </ol>,
+      );
+      continue;
+    }
+
+    // Paragraph (stop before heading, list, quote, or table)
+    const paraLines: string[] = [];
+    while (i < lines.length) {
+      const cur = lines[i].trim();
+      if (!cur) break;
+      if (
+        /^(#{1,4})\s+/.test(cur) ||
+        /^[-*]\s+/.test(cur) ||
+        /^\d+\.\s+/.test(cur) ||
+        cur.startsWith('> ') ||
+        (cur.includes('|') && i + 1 < lines.length && isSeparatorRow(lines[i + 1]))
+      ) {
+        break;
+      }
+      paraLines.push(cur);
+      i += 1;
+    }
+    nodes.push(
+      <p key={key++} className="text-[13.5px] leading-[1.6]" style={{ color: 'var(--bp-ink-2)' }}>
+        {renderInlineMarkdown(paraLines.join(' '), onClickCite)}
+      </p>,
+    );
+  }
+  return nodes;
 }
 
 export const ThreadsView: React.FC<ThreadsViewProps> = ({
@@ -161,33 +338,10 @@ export const ThreadsView: React.FC<ThreadsViewProps> = ({
                 )}
 
                 <div className="space-y-2.5">
-                  {msg.content.split(/\n{2,}/).map((para, pIdx) => {
-                    const trimmed = para.trim();
-                    if (!trimmed) return null;
-                    if (trimmed.startsWith('- ')) {
-                      return (
-                        <ul key={pIdx} className="list-disc pl-5 space-y-1 text-[13.5px]" style={{ color: 'var(--bp-ink-2)' }}>
-                          {trimmed.split('\n').map((ln, lIdx) => (
-                            <li key={lIdx}>
-                              {renderInlineMarkdown(ln.replace(/^-\s+/, ''), (cIdx) => {
-                                setSelectedMsgId(msg.id);
-                                setSelectedCiteIdx(cIdx);
-                                setInspectorTab('citation');
-                              })}
-                            </li>
-                          ))}
-                        </ul>
-                      );
-                    }
-                    return (
-                      <p key={pIdx} className="text-[13.5px] leading-[1.62]" style={{ color: 'var(--bp-ink-2)' }}>
-                        {renderInlineMarkdown(trimmed, (cIdx) => {
-                          setSelectedMsgId(msg.id);
-                          setSelectedCiteIdx(cIdx);
-                          setInspectorTab('citation');
-                        })}
-                      </p>
-                    );
+                  {renderMarkdownBlocks(msg.content, (cIdx) => {
+                    setSelectedMsgId(msg.id);
+                    setSelectedCiteIdx(cIdx);
+                    setInspectorTab('citation');
                   })}
                 </div>
 

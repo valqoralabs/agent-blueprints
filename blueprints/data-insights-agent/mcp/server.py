@@ -22,7 +22,7 @@ from agent.domain.rules import compute_kpis, evaluate_record, evaluate_records
 from infra.config import RuntimeConfig, load_config
 from infra.database import DatabaseAdapter, get_database
 from infra.memory import MemoryAdapter, get_memory
-from infra.sources import SourcesStore
+from infra.sources import get_sources
 
 init_otel_telemetry(service_name="mcp-server")
 
@@ -393,7 +393,7 @@ def execute_tool(
             }
 
         if name == "list_data_sources":
-            src = SourcesStore(cfg, db=database)
+            src = get_sources(cfg, db=database)
             summary = src.list_sources()
             return {
                 "status": "SUCCESS",
@@ -402,7 +402,7 @@ def execute_tool(
             }
 
         if name == "get_data_dictionary":
-            src = SourcesStore(cfg, db=database)
+            src = get_sources(cfg, db=database)
             tname = str(args.get("table_name") or "").strip()
             entries = src.get_data_dictionary(table_name=tname)
             return {
@@ -413,7 +413,7 @@ def execute_tool(
             }
 
         if name == "search_documents":
-            src = SourcesStore(cfg, db=database)
+            src = get_sources(cfg, db=database)
             query = str(args.get("query") or "").strip()
             if not query:
                 raise ValueError("Parameter 'query' is required.")

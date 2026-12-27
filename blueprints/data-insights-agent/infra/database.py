@@ -309,8 +309,11 @@ class DatabaseAdapter:
 
     def list_records(self, limit: int = 100) -> List[Dict[str, Any]]:
         if self.provider == "external" and self._connector is not None:
-            res = self._connector.execute_safe_query("SELECT * FROM records ORDER BY id", max_rows=limit)
-            return list(res.get("data", []))
+            try:
+                res = self._connector.execute_safe_query("SELECT * FROM records ORDER BY id", max_rows=limit)
+                return list(res.get("data", []))
+            except Exception:
+                return []
         with self._lock:
             with self._connect_sqlite() as conn:
                 cur = conn.execute("SELECT * FROM records ORDER BY id LIMIT ?", (int(limit),))
@@ -321,9 +324,12 @@ class DatabaseAdapter:
         if not rid:
             return None
         if self.provider == "external" and self._connector is not None:
-            res = self._connector.execute_safe_query("SELECT * FROM records WHERE id = %s LIMIT 1", (rid,), max_rows=1)
-            rows = res.get("data", [])
-            return rows[0] if rows else None
+            try:
+                res = self._connector.execute_safe_query("SELECT * FROM records WHERE id = %s LIMIT 1", (rid,), max_rows=1)
+                rows = res.get("data", [])
+                return rows[0] if rows else None
+            except Exception:
+                return None
         with self._lock:
             with self._connect_sqlite() as conn:
                 row = conn.execute("SELECT * FROM records WHERE id = ? LIMIT 1", (rid,)).fetchone()
