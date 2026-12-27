@@ -1,6 +1,6 @@
 # Valqora Starter Agent Template Contract
 
-template_version: 1.1.0
+template_version: 1.2.0
 
 ## 1. Architecture Overview (5-Folder Layout)
 
@@ -39,7 +39,7 @@ Every Valqora agent instantiated from `template/` uses a strict, modular 5-folde
 │   ├── config.yaml                # Single declarative surface (`agent.mode`, `data.provider`, `memory.provider`, `mcp`)
 │   ├── config.py                  # Typed YAML/env config loader & enum validator
 │   ├── database.py                # SQLite WAL (`data/state.db`) <-> external `valqora.connectors.DBConnector`
-│   ├── sources.py                 # v1.1: CSV + TXT/MD/DOCX/PDF ingestion, FTS5 doc search & editable Data Dictionary
+│   ├── sources.py                 # v1.2: CSV/XLSX + TXT/MD/DOCX/PDF ingestion, FTS5 search, external Postgres Data Dictionary
 │   ├── memory.py                  # SQLite WAL (`data/checkpoints.db`) <-> external Postgres `AgentCheckpointer`
 │   ├── sync.py                    # Optional single-flight `threading.Lock()` async delta sync helper
 │   ├── .env.example               # Safe environment variable placeholders

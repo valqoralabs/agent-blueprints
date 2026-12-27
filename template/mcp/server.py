@@ -209,7 +209,7 @@ def execute_tool(
             }
 
         if name == "list_data_sources":
-            src = SourcesStore(cfg)
+            src = SourcesStore(cfg, db=database)
             summary = src.list_sources()
             return {
                 "status": "SUCCESS",
@@ -218,7 +218,7 @@ def execute_tool(
             }
 
         if name == "get_data_dictionary":
-            src = SourcesStore(cfg)
+            src = SourcesStore(cfg, db=database)
             tname = str(args.get("table_name") or "").strip()
             entries = src.get_data_dictionary(table_name=tname)
             return {
@@ -229,7 +229,7 @@ def execute_tool(
             }
 
         if name == "search_documents":
-            src = SourcesStore(cfg)
+            src = SourcesStore(cfg, db=database)
             query = str(args.get("query") or "").strip()
             if not query:
                 raise ValueError("Parameter 'query' is required.")

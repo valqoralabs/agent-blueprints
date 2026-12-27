@@ -31,7 +31,7 @@ FLOW_PATH = (
 
 cfg = load_config()
 db = get_database(cfg)
-sources = get_sources(cfg)
+sources = get_sources(cfg, db=db)
 memory = get_memory(cfg)
 sync_manager = get_sync_manager(db=db)
 mcp_client = MCPClient(config=cfg, db=db, memory=memory)
@@ -185,7 +185,13 @@ def api_list_sources(ctx: Optional[RequestContext] = None) -> Dict[str, Any]:
     }
 
 
-@app.route("/api/sources/upload", methods=("POST",))
+try:
+    _upload_route = app.route("/api/sources/upload", methods=("POST",), max_body_bytes=15 * 1024 * 1024)
+except TypeError:
+    _upload_route = app.route("/api/sources/upload", methods=("POST",))
+
+
+@_upload_route
 def api_upload_source(ctx: RequestContext) -> Dict[str, Any]:
     payload = ctx.json(default={}) or {}
     filename = str(payload.get("filename") or "").strip()
@@ -205,8 +211,11 @@ def api_upload_source(ctx: RequestContext) -> Dict[str, Any]:
 
     category = str(payload.get("category") or "general").strip()
     description = str(payload.get("description") or "").strip()
-    if Path(filename).suffix.lower() == ".csv":
+    ext = Path(filename).suffix.lower()
+    if ext == ".csv":
         ingested = sources.ingest_csv(filename, raw_bytes, description=description)
+    elif ext == ".xlsx":
+        ingested = sources.ingest_xlsx(filename, raw_bytes, description=description)
     else:
         ingested = sources.ingest_document(filename, raw_bytes, category=category)
 

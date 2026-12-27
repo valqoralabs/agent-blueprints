@@ -199,8 +199,9 @@ def _chunk_markdown_or_text(text: str) -> List[Tuple[str, str]]:
 class SourcesStore:
     """SQLite-WAL-backed store for uploaded CSV tables, Data Dictionary, and indexed documents."""
 
-    def __init__(self, config: Optional[RuntimeConfig] = None) -> None:
+    def __init__(self, config: Optional[RuntimeConfig] = None, db: Optional[Any] = None) -> None:
         self.config = config or load_config()
+        self.db = db
         self.sqlite_path = self.config.resolve_path(self.config.data.sqlite_path)
         self._lock = threading.RLock()
         self._fts_enabled = False
@@ -332,8 +333,115 @@ class SourcesStore:
         ).fetchall()
         return [r["name"] for r in rows if self._is_user_table(r["name"])]
 
+    def _profile_external_tables(
+        self,
+        conn: sqlite3.Connection,
+        existing: Dict[Tuple[str, str], Tuple[str, str]],
+        ts: str,
+    ) -> List[Dict[str, Any]]:
+        if self.db is None or not getattr(self.db, "has_external_connector", lambda: False)():
+            return []
+        try:
+            tables_res = self.db.query_external_metadata(
+                """
+                SELECT table_name
+                FROM information_schema.tables
+                WHERE table_schema = 'public' AND table_type IN ('BASE TABLE', 'VIEW')
+                ORDER BY table_name
+                """,
+                max_rows=200,
+            )
+            cols_res = self.db.query_external_metadata(
+                """
+                SELECT table_name, column_name, data_type
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                ORDER BY table_name, ordinal_position
+                """,
+                max_rows=500,
+            )
+        except Exception:
+            return []
+
+        ext_table_names = [
+            str(r.get("table_name") or "").strip()
+            for r in (tables_res.get("data") or [])
+            if isinstance(r, dict)
+        ]
+        ext_table_names = [
+            t for t in ext_table_names
+            if IDENTIFIER_RE.match(t) and self._is_user_table(t)
+        ]
+        if not ext_table_names:
+            return []
+
+        cols_by_table: Dict[str, List[Tuple[str, str]]] = {}
+        for r in cols_res.get("data") or []:
+            if not isinstance(r, dict):
+                continue
+            tname = str(r.get("table_name") or "").strip()
+            cname = str(r.get("column_name") or "").strip()
+            ctype = str(r.get("data_type") or "TEXT").upper()
+            if tname in ext_table_names and IDENTIFIER_RE.match(cname):
+                cols_by_table.setdefault(tname, []).append((cname, ctype))
+
+        out: List[Dict[str, Any]] = []
+        for tbl in ext_table_names:
+            row_count = 0
+            try:
+                cnt_res = self.db.execute_safe_query(f'SELECT COUNT(*) AS cnt FROM "{tbl}"', max_rows=1)
+                cnt_rows = cnt_res.get("data") or []
+                if cnt_rows and isinstance(cnt_rows[0], dict):
+                    row_count = int(cnt_rows[0].get("cnt") or cnt_rows[0].get("count") or 0)
+            except Exception:
+                row_count = 0
+
+            col_list: List[Dict[str, Any]] = []
+            for cname, ctype in cols_by_table.get(tbl, []):
+                samples: List[str] = []
+                try:
+                    s_res = self.db.execute_safe_query(
+                        f'SELECT DISTINCT "{cname}" AS v FROM "{tbl}" WHERE "{cname}" IS NOT NULL LIMIT 3',
+                        max_rows=3,
+                    )
+                    samples = [str(sr.get("v"))[:64] for sr in (s_res.get("data") or []) if isinstance(sr, dict)]
+                except Exception:
+                    samples = []
+                desc, aliases = existing.get((tbl, cname), ("", ""))
+                conn.execute(
+                    """
+                    INSERT INTO valqora_data_dictionary
+                      (table_name, column_name, inferred_type, description, aliases, sample_values_json, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(table_name, column_name) DO UPDATE SET
+                      inferred_type = excluded.inferred_type,
+                      sample_values_json = excluded.sample_values_json,
+                      updated_at = excluded.updated_at
+                    """,
+                    (tbl, cname, ctype, desc, aliases, json.dumps(samples), ts),
+                )
+                col_list.append(
+                    {
+                        "column_name": cname,
+                        "inferred_type": ctype,
+                        "description": desc,
+                        "aliases": aliases,
+                        "sample_values": samples,
+                    }
+                )
+            out.append(
+                {
+                    "table_name": tbl,
+                    "row_count": int(row_count),
+                    "column_count": len(col_list),
+                    "columns": col_list,
+                    "origin": "external_postgres",
+                }
+            )
+        return out
+
     def profile_tables(self) -> List[Dict[str, Any]]:
-        """Inspect all active structured tables and refresh inferred types/sample values."""
+        """Inspect all active structured tables (external Postgres + local SQLite) and refresh Data Dictionary."""
         with self._lock, self._connect() as conn:
             table_names = self._list_table_names(conn)
             ts = _utc_iso()
@@ -341,9 +449,13 @@ class SourcesStore:
                 (r["table_name"], r["column_name"]): (r["description"], r["aliases"])
                 for r in conn.execute("SELECT table_name, column_name, description, aliases FROM valqora_data_dictionary").fetchall()
             }
-            out: List[Dict[str, Any]] = []
+            ext_out = self._profile_external_tables(conn, existing, ts)
+            ext_names = {t["table_name"] for t in ext_out}
+            out: List[Dict[str, Any]] = list(ext_out)
             for tbl in table_names:
                 if not IDENTIFIER_RE.match(tbl):
+                    continue
+                if tbl in ext_names and not tbl.startswith("src_"):
                     continue
                 row_count = conn.execute(f'SELECT COUNT(*) FROM "{tbl}"').fetchone()[0]
                 cols_info = conn.execute(f'PRAGMA table_info("{tbl}")').fetchall()
@@ -520,6 +632,107 @@ class SourcesStore:
             "columns": [{"column_name": c, "inferred_type": t} for c, t in zip(headers, col_types)],
         }
 
+    def ingest_xlsx(self, filename: str, raw_bytes: bytes, *, description: str = "") -> Dict[str, Any]:
+        """Validate and load every non-empty sheet of an `.xlsx` workbook into sanitized `src_<slug>` SQLite tables."""
+        if not raw_bytes:
+            raise ValueError("Uploaded Excel workbook is empty.")
+        if len(raw_bytes) > MAX_UPLOAD_BYTES:
+            raise ValueError(f"Excel workbook exceeds maximum size ({MAX_UPLOAD_BYTES} bytes).")
+        try:
+            from openpyxl import load_workbook  # type: ignore
+        except ImportError as exc:
+            raise ValueError("Excel (.xlsx) ingestion requires 'openpyxl' (install from requirements.txt).") from exc
+
+        wb = load_workbook(io.BytesIO(raw_bytes), read_only=True, data_only=True)
+        try:
+            non_empty_sheets: List[Tuple[str, List[List[str]]]] = []
+            for sheet_name in wb.sheetnames:
+                ws = wb[sheet_name]
+                rows: List[List[str]] = []
+                for row in ws.iter_rows(values_only=True):
+                    str_row = ["" if cell is None else str(cell) for cell in row]
+                    if any(v.strip() for v in str_row):
+                        rows.append(str_row)
+                    if len(rows) > MAX_CSV_ROWS + 1:
+                        break
+                if len(rows) >= 2:
+                    non_empty_sheets.append((sheet_name, rows))
+        finally:
+            wb.close()
+
+        if not non_empty_sheets:
+            raise ValueError("Excel workbook must contain at least one sheet with a header row and data row.")
+
+        file_slug = _sanitize_identifier(Path(filename or "workbook.xlsx").stem, fallback="workbook")
+        multi = len(non_empty_sheets) > 1
+        ingested_tables: List[Dict[str, Any]] = []
+        used_names: set = set()
+
+        for sheet_name, rows in non_empty_sheets:
+            headers = _dedupe_columns(rows[0])
+            max_cols = len(headers)
+            data_rows = rows[1 : MAX_CSV_ROWS + 1]
+            if multi:
+                sheet_slug = _sanitize_identifier(sheet_name, fallback="sheet")
+                base = f"src_{file_slug[:22].rstrip('_')}_{sheet_slug[:20].rstrip('_')}"
+            else:
+                base = file_slug if file_slug.startswith("src_") else f"src_{file_slug[:44].rstrip('_')}"
+            tbl = base[:48].rstrip("_")
+            idx = 2
+            while tbl in used_names:
+                tbl = f"{base[:44].rstrip('_')}_{idx}"
+                idx += 1
+            used_names.add(tbl)
+            if not IDENTIFIER_RE.match(tbl):
+                raise ValueError(f"Could not derive valid table name from sheet '{sheet_name}'.")
+
+            col_types = [
+                _infer_sqlite_type([r[i] for r in data_rows if i < len(r)])
+                for i in range(max_cols)
+            ]
+            col_defs = ", ".join(f'"{col}" {ctype}' for col, ctype in zip(headers, col_types))
+            placeholders = ", ".join("?" for _ in headers)
+            quoted_cols = ", ".join(f'"{col}"' for col in headers)
+            coerced_batch = [
+                tuple(_coerce_value(r[i] if i < len(r) else "", col_types[i]) for i in range(max_cols))
+                for r in data_rows
+                if any(str(cell).strip() for cell in r)
+            ]
+            with self._lock, self._connect() as conn:
+                conn.execute(f'DROP TABLE IF EXISTS "{tbl}"')
+                conn.execute(f'CREATE TABLE "{tbl}" ({col_defs})')
+                if coerced_batch:
+                    conn.executemany(
+                        f'INSERT INTO "{tbl}" ({quoted_cols}) VALUES ({placeholders})',
+                        coerced_batch,
+                    )
+                conn.commit()
+            ingested_tables.append(
+                {
+                    "sheet_name": sheet_name,
+                    "table_name": tbl,
+                    "row_count": len(coerced_batch),
+                    "columns": [{"column_name": c, "inferred_type": t} for c, t in zip(headers, col_types)],
+                }
+            )
+
+        self.profile_tables()
+        if description.strip() and ingested_tables and ingested_tables[0]["columns"]:
+            self.update_dictionary_entry(
+                ingested_tables[0]["table_name"],
+                ingested_tables[0]["columns"][0]["column_name"],
+                description.strip(),
+            )
+
+        return {
+            "kind": "tables",
+            "filename": Path(filename).name,
+            "sheets_ingested": len(ingested_tables),
+            "tables": ingested_tables,
+            "table_name": ingested_tables[0]["table_name"],
+            "row_count": ingested_tables[0]["row_count"],
+        }
+
     def ingest_document(self, filename: str, raw_bytes: bytes, *, category: str = "general") -> Dict[str, Any]:
         """Extract text from `.txt`/`.md`/`.docx`/`.pdf` and index citation chunks."""
         if not raw_bytes:
@@ -540,7 +753,7 @@ class SourcesStore:
             mime = "application/pdf"
             chunks = _extract_pdf_text(raw_bytes)
         else:
-            raise ValueError(f"Unsupported document format '{ext}'. Use .csv, .md, .txt, .docx, or .pdf.")
+            raise ValueError(f"Unsupported document format '{ext}'. Use .csv, .xlsx, .md, .txt, .docx, or .pdf.")
 
         if not chunks:
             raise ValueError("Document contains no indexable text.")
@@ -656,10 +869,10 @@ class SourcesStore:
 _SOURCES_SINGLETON: Optional[SourcesStore] = None
 
 
-def get_sources(config: Optional[RuntimeConfig] = None) -> SourcesStore:
+def get_sources(config: Optional[RuntimeConfig] = None, db: Optional[Any] = None) -> SourcesStore:
     global _SOURCES_SINGLETON
-    if config is not None:
-        return SourcesStore(config)
+    if config is not None or db is not None:
+        return SourcesStore(config or load_config(), db=db)
     if _SOURCES_SINGLETON is None:
         _SOURCES_SINGLETON = SourcesStore(load_config())
     return _SOURCES_SINGLETON

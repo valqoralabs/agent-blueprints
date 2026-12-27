@@ -296,3 +296,33 @@ def test_sources_upload_dictionary_and_ask_artifacts(running_server) -> None:
     assert len(artifacts["sql_queries"]) == 1
     assert len(artifacts["citations"]) >= 1
     assert artifacts["citations"][0]["filename"] == "readiness_bulletin.md"
+
+
+def test_sources_upload_xlsx_workbook(running_server) -> None:
+    import base64
+    import io
+    from openpyxl import Workbook
+
+    base_url, token = running_server
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Branches"
+    ws.append(["Store", "Orders"])
+    ws.append(["Lekki", 120])
+    ws.append(["Victoria Island", 95])
+    buf = io.BytesIO()
+    wb.save(buf)
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+    status, res = _http_json(
+        f"{base_url}/api/sources/upload",
+        method="POST",
+        token=token,
+        body={"filename": "branch_orders.xlsx", "content_base64": b64, "description": "Supermarket branch"},
+    )
+    assert status == 200
+    assert res["status"] == "ok"
+    assert res["ingested"]["kind"] == "tables"
+    assert res["ingested"]["sheets_ingested"] == 1
+    assert res["ingested"]["table_name"] == "src_branch_orders"
+    assert res["ingested"]["row_count"] == 2

@@ -107,3 +107,110 @@ def test_ingest_docx_via_stdlib_and_reject_unsupported(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="Unsupported"):
         store.ingest_document("payload.exe", b"mz", category="bad")
+
+
+def test_ingest_xlsx_multisheet_and_sql_queryable(tmp_path: Path) -> None:
+    from openpyxl import Workbook
+
+    cfg = RuntimeConfig(
+        agent=AgentConfig(name="XLSX Test", slug="xlsx-test", mode="hitl-approval"),
+        data=DataConfig(provider="inbuilt", sqlite_path=str(tmp_path / "state.db")),
+        memory=MemoryConfig(provider="inbuilt", sqlite_path=str(tmp_path / "checkpoints.db")),
+        mcp=MCPConfig(expose_server=True, transport="inprocess"),
+        sync=SyncConfig(enabled=False),
+    )
+    db = DatabaseAdapter(cfg)
+    store = SourcesStore(cfg, db=db)
+
+    wb = Workbook()
+    ws1 = wb.active
+    ws1.title = "Stores"
+    ws1.append(["Branch", "StockUnits", "FillRate"])
+    ws1.append(["Lekki", 420, 96.5])
+    ws1.append(["Ikeja", 310, 89.2])
+    ws2 = wb.create_sheet("Suppliers")
+    ws2.append(["Vendor", "LeadDays"])
+    ws2.append(["ApexFMCG", 3])
+    ws2.append(["DeltaFoods", 6])
+    buf = io.BytesIO()
+    wb.save(buf)
+
+    res = store.ingest_xlsx("retail_ops.xlsx", buf.getvalue(), description="Store branch name")
+    assert res["kind"] == "tables"
+    assert res["sheets_ingested"] == 2
+    t_names = [t["table_name"] for t in res["tables"]]
+    assert all(n.startswith("src_retail_ops_") for n in t_names)
+
+    # Both sheets queryable via read-only SQL
+    q1 = db.execute_safe_query(f'SELECT branch, stockunits, fillrate FROM "{t_names[0]}" ORDER BY stockunits DESC')
+    assert q1["rows_returned"] == 2
+    assert q1["data"][0]["branch"] == "Lekki"
+    q2 = db.execute_safe_query(f'SELECT vendor, leaddays FROM "{t_names[1]}" WHERE leaddays > 4')
+    assert q2["rows_returned"] == 1
+    assert q2["data"][0]["vendor"] == "DeltaFoods"
+
+    dict_entries = store.get_data_dictionary(t_names[0])
+    assert any(e["column_name"] == "branch" and e["description"] == "Store branch name" for e in dict_entries)
+
+
+def test_external_postgres_profiling_and_src_routing(tmp_path: Path) -> None:
+    class FakeExternalConnector:
+        def __init__(self):
+            self.queries = []
+
+        def execute_safe_query(self, query, params=None, max_rows=None):
+            self.queries.append(query)
+            q_low = query.lower()
+            if "information_schema.tables" in q_low:
+                return {"status": "SUCCESS", "data": [{"table_name": "hmo_claims"}]}
+            if "information_schema.columns" in q_low:
+                return {
+                    "status": "SUCCESS",
+                    "data": [
+                        {"table_name": "hmo_claims", "column_name": "claim_id", "data_type": "text"},
+                        {"table_name": "hmo_claims", "column_name": "billed_ngn", "data_type": "numeric"},
+                    ],
+                }
+            if "count(*)" in q_low and '"hmo_claims"' in q_low:
+                return {"status": "SUCCESS", "data": [{"cnt": 250}]}
+            if "distinct" in q_low and '"claim_id"' in q_low:
+                return {"status": "SUCCESS", "data": [{"v": "CLM-1001"}, {"v": "CLM-1002"}]}
+            if "distinct" in q_low and '"billed_ngn"' in q_low:
+                return {"status": "SUCCESS", "data": [{"v": "45000"}, {"v": "120000"}]}
+            return {"status": "SUCCESS", "provider": "external", "data": [{"claim_id": "CLM-1001"}], "rows_returned": 1}
+
+    cfg = RuntimeConfig(
+        agent=AgentConfig(name="Ext PG Test", slug="ext-pg-test", mode="read-only"),
+        data=DataConfig(provider="inbuilt", sqlite_path=str(tmp_path / "state.db")),
+        memory=MemoryConfig(provider="inbuilt", sqlite_path=str(tmp_path / "checkpoints.db")),
+        mcp=MCPConfig(expose_server=True, transport="inprocess"),
+        sync=SyncConfig(enabled=False),
+    )
+    db = DatabaseAdapter(cfg)
+    fake_conn = FakeExternalConnector()
+    db.provider = "external"
+    db._connector = fake_conn
+
+    store = SourcesStore(cfg, db=db)
+    store.ingest_csv("local_notes.csv", b"Code,Label\nA1,Alpha\nB2,Beta\n")
+
+    tables = store.profile_tables()
+    ext_tbl = next(t for t in tables if t["table_name"] == "hmo_claims")
+    assert ext_tbl["origin"] == "external_postgres"
+    assert ext_tbl["row_count"] == 250
+    assert ext_tbl["column_count"] == 2
+
+    # Analyst edits persist across re-profiling
+    store.update_dictionary_entry("hmo_claims", "billed_ngn", "Amount billed by hospital in NGN", aliases="amount, claim_value")
+    store.profile_tables()
+    d = store.get_data_dictionary("hmo_claims")
+    assert any(e["column_name"] == "billed_ngn" and "hospital in NGN" in e["description"] and "claim_value" in e["aliases"] for e in d)
+
+    # Query routing: `src_*` goes to local SQLite; external table goes to FakeExternalConnector
+    local_res = db.execute_safe_query("SELECT code, label FROM src_local_notes ORDER BY code")
+    assert local_res["provider"] == "inbuilt"
+    assert local_res["data"][0]["code"] == "A1"
+
+    ext_res = db.execute_safe_query("SELECT claim_id FROM hmo_claims LIMIT 5")
+    assert ext_res["provider"] == "external"
+    assert ext_res["data"][0]["claim_id"] == "CLM-1001"
