@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Database, X } from 'lucide-react';
 import {
-  connectDatabase,
   fetchDatabaseTables,
   saveSelectedDatabaseTables,
   type ConnectorsResponse,
@@ -23,13 +22,14 @@ interface DatabaseConnectModalProps {
   }) => void;
 }
 
-const ENGINE_OPTIONS: Array<{ id: string; label: string; port: string }> = [
-  { id: 'postgresql', label: 'PostgreSQL', port: '5432' },
-  { id: 'mssql', label: 'SQL Server / Azure SQL', port: '1433' },
-  { id: 'mysql', label: 'MySQL', port: '3306' },
-  { id: 'snowflake', label: 'Snowflake', port: '' },
-  { id: 'bigquery', label: 'BigQuery', port: '' },
-];
+const ENGINE_LABELS: Record<string, string> = {
+  postgresql: 'PostgreSQL',
+  mssql: 'SQL Server / Azure SQL',
+  mysql: 'MySQL',
+  snowflake: 'Snowflake',
+  bigquery: 'BigQuery',
+  sqlite: 'Local SQLite',
+};
 
 export const DatabaseConnectModal: React.FC<DatabaseConnectModalProps> = ({
   open,
@@ -38,22 +38,6 @@ export const DatabaseConnectModal: React.FC<DatabaseConnectModalProps> = ({
   onUpdated,
 }) => {
   const isExternal = database?.provider === 'external';
-  const [showForm, setShowForm] = useState(!isExternal);
-  const [engine, setEngine] = useState<string>(database?.engine && database.engine !== 'sqlite' ? database.engine : 'postgresql');
-  const [dsn, setDsn] = useState('');
-  const [host, setHost] = useState('');
-  const [port, setPort] = useState('5432');
-  const [dbName, setDbName] = useState('');
-  const [schema, setSchema] = useState('dbo');
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [projectId, setProjectId] = useState('');
-  const [dataset, setDataset] = useState('');
-  const [credentialsJson, setCredentialsJson] = useState('');
-  const [account, setAccount] = useState('');
-  const [warehouse, setWarehouse] = useState('');
-  const [role, setRole] = useState('');
-
   const [tables, setTables] = useState<ExternalTableInfo[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -68,27 +52,21 @@ export const DatabaseConnectModal: React.FC<DatabaseConnectModalProps> = ({
     setFilter('');
     setExpanded(new Set());
     if (database?.provider === 'external') {
-      setShowForm(false);
-      setEngine(database.engine || 'postgresql');
       setLoading(true);
       fetchDatabaseTables()
         .then((res) => {
           setTables(res.tables || []);
-          const initial = new Set<string>(
-            (res.tables || []).filter((t) => t.selected).map((t) => t.table_name),
-          );
-          setSelected(initial);
+          setSelected(new Set((res.tables || []).filter((t) => t.selected).map((t) => t.table_name)));
         })
         .catch((err) => {
-          setError(err instanceof Error ? err.message : 'Unable to load tables.');
+          setError(err instanceof Error ? err.message : 'Unable to load database tables.');
         })
         .finally(() => setLoading(false));
     } else {
-      setShowForm(true);
       setTables([]);
       setSelected(new Set());
     }
-  }, [open, database?.provider, database?.engine]);
+  }, [open, database?.provider]);
 
   const visibleTables = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -98,56 +76,7 @@ export const DatabaseConnectModal: React.FC<DatabaseConnectModalProps> = ({
 
   if (!open) return null;
 
-  const handleEngineChange = (next: string) => {
-    setEngine(next);
-    const meta = ENGINE_OPTIONS.find((e) => e.id === next);
-    setPort(meta?.port || '');
-    setError(null);
-  };
-
-  const handleTestAndBrowse = async () => {
-    setError(null);
-    setLoading(true);
-    try {
-      const payload: Record<string, unknown> = { engine };
-      if (engine === 'bigquery') {
-        payload.project_id = projectId;
-        payload.dataset = dataset;
-        payload.credentials_json = credentialsJson;
-      } else if (engine === 'snowflake') {
-        payload.account = account;
-        payload.warehouse = warehouse;
-        payload.database = dbName;
-        payload.schema = schema || 'PUBLIC';
-        payload.role = role;
-        payload.username = username;
-        payload.password = password;
-      } else if (dsn.trim()) {
-        payload.dsn = dsn.trim();
-      } else {
-        payload.host = host;
-        payload.port = port;
-        payload.database = dbName;
-        payload.username = username;
-        payload.password = password;
-        if (engine === 'mssql') payload.schema = schema || 'dbo';
-      }
-      const res = await connectDatabase(payload);
-      setTables(res.tables || []);
-      setSelected(new Set((res.tables || []).filter((t) => t.selected).map((t) => t.table_name)));
-      setShowForm(false);
-      onUpdated({
-        connectors: res.connectors,
-        sources: res.sources,
-        dictionary: res.dictionary,
-        notice: `Connected to ${ENGINE_OPTIONS.find((e) => e.id === engine)?.label || engine} (${(res.tables || []).length} tables discovered).`,
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Connection failed.');
-    } finally {
-      setLoading(false);
-    }
-  };
+  const activeLabel = ENGINE_LABELS[database?.engine || ''] || 'SQL Database';
 
   const handleSaveSelection = async () => {
     setError(null);
@@ -190,8 +119,6 @@ export const DatabaseConnectModal: React.FC<DatabaseConnectModalProps> = ({
     });
   };
 
-  const activeLabel = ENGINE_OPTIONS.find((e) => e.id === (database?.engine || engine))?.label || 'SQL Database';
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
@@ -212,35 +139,24 @@ export const DatabaseConnectModal: React.FC<DatabaseConnectModalProps> = ({
             <Database className="w-4 h-4" style={{ color: 'var(--bp-ink-2)' }} />
             <div>
               <div className="text-[13.5px] font-semibold" style={{ color: 'var(--bp-ink)' }}>
-                {isExternal && !showForm ? `Connect ${activeLabel} Tables` : 'Connect SQL Database or Warehouse'}
+                {isExternal ? `Select ${activeLabel} Tables` : 'Database Connection'}
               </div>
               <div className="text-[11px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                {isExternal && !showForm
-                  ? `Read-only${database?.location_hint ? ` · ${database.location_hint}` : ''} — choose which tables are exposed to Threads and Dictionary.`
-                  : 'Read-only credentials stay strictly in memory for this session.'}
+                {isExternal
+                  ? 'Read-only connection managed via deployment settings — choose which tables are exposed to Threads and Dictionary.'
+                  : 'Database credentials are managed centrally in deployment settings.'}
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            {isExternal && (
-              <button
-                type="button"
-                className="bp-btn"
-                onClick={() => setShowForm((s) => !s)}
-              >
-                {showForm ? 'Back to tables' : 'Change connection'}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1 border-0 bg-transparent cursor-pointer"
-              style={{ color: 'var(--bp-ink-muted)' }}
-              aria-label="Close"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 border-0 bg-transparent cursor-pointer"
+            style={{ color: 'var(--bp-ink-muted)' }}
+            aria-label="Close"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
@@ -253,207 +169,28 @@ export const DatabaseConnectModal: React.FC<DatabaseConnectModalProps> = ({
             </div>
           )}
 
-          {showForm && (
-            <div className="space-y-3 border bp-radius p-3.5" style={{ borderColor: 'var(--bp-border)', backgroundColor: 'var(--bp-surface-alt)' }}>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                  Engine
-                  <select
-                    value={engine}
-                    onChange={(e) => handleEngineChange(e.target.value)}
-                    className="mt-1 w-full px-2 py-1.5 text-[12.5px] border bp-radius"
-                    style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                  >
-                    {ENGINE_OPTIONS.map((opt) => (
-                      <option key={opt.id} value={opt.id}>{opt.label}</option>
-                    ))}
-                  </select>
-                </label>
-
-                {(engine === 'postgresql' || engine === 'mysql' || engine === 'mssql') && (
-                  <label className="block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                    Connection DSN (optional — overrides fields below)
-                    <input
-                      type="password"
-                      value={dsn}
-                      onChange={(e) => setDsn(e.target.value)}
-                      placeholder={`${engine}://readonly:password@host:${port || '5432'}/database`}
-                      className="mt-1 w-full px-2 py-1.5 text-[12px] bp-mono border bp-radius"
-                      style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                    />
-                  </label>
-                )}
+          {!isExternal ? (
+            <div
+              className="border bp-radius p-4 space-y-2.5 text-[12.5px]"
+              style={{ borderColor: 'var(--bp-border)', backgroundColor: 'var(--bp-surface-alt)', color: 'var(--bp-ink-2)' }}
+            >
+              <div className="font-medium" style={{ color: 'var(--bp-ink)' }}>
+                Managed in Deployment Settings
               </div>
-
-              {(engine === 'postgresql' || engine === 'mysql' || engine === 'mssql') && !dsn.trim() && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  <label className="col-span-2 block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                    Host
-                    <input
-                      value={host}
-                      onChange={(e) => setHost(e.target.value)}
-                      placeholder="db.company.com"
-                      className="mt-1 w-full px-2 py-1.5 text-[12px] border bp-radius"
-                      style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                    />
-                  </label>
-                  <label className="block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                    Port
-                    <input
-                      value={port}
-                      onChange={(e) => setPort(e.target.value)}
-                      className="mt-1 w-full px-2 py-1.5 text-[12px] bp-mono border bp-radius"
-                      style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                    />
-                  </label>
-                  <label className="block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                    Database
-                    <input
-                      value={dbName}
-                      onChange={(e) => setDbName(e.target.value)}
-                      className="mt-1 w-full px-2 py-1.5 text-[12px] border bp-radius"
-                      style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                    />
-                  </label>
-                  <label className="col-span-2 block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                    Read-only Username
-                    <input
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      className="mt-1 w-full px-2 py-1.5 text-[12px] border bp-radius"
-                      style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                    />
-                  </label>
-                  <label className="col-span-2 block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                    Password
-                    <input
-                      type="password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      className="mt-1 w-full px-2 py-1.5 text-[12px] border bp-radius"
-                      style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                    />
-                  </label>
-                </div>
-              )}
-
-              {engine === 'bigquery' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <label className="block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                    GCP Project ID
-                    <input
-                      value={projectId}
-                      onChange={(e) => setProjectId(e.target.value)}
-                      className="mt-1 w-full px-2 py-1.5 text-[12px] border bp-radius"
-                      style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                    />
-                  </label>
-                  <label className="block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                    Dataset (optional)
-                    <input
-                      value={dataset}
-                      onChange={(e) => setDataset(e.target.value)}
-                      className="mt-1 w-full px-2 py-1.5 text-[12px] border bp-radius"
-                      style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                    />
-                  </label>
-                  <label className="sm:col-span-2 block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                    Service Account JSON (optional if ADC configured)
-                    <textarea
-                      rows={3}
-                      value={credentialsJson}
-                      onChange={(e) => setCredentialsJson(e.target.value)}
-                      className="mt-1 w-full px-2 py-1.5 text-[11.5px] bp-mono border bp-radius"
-                      style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                    />
-                  </label>
-                </div>
-              )}
-
-              {engine === 'snowflake' && (
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                  <label className="block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                    Account
-                    <input
-                      value={account}
-                      onChange={(e) => setAccount(e.target.value)}
-                      className="mt-1 w-full px-2 py-1.5 text-[12px] border bp-radius"
-                      style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                    />
-                  </label>
-                  <label className="block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                    Warehouse
-                    <input
-                      value={warehouse}
-                      onChange={(e) => setWarehouse(e.target.value)}
-                      className="mt-1 w-full px-2 py-1.5 text-[12px] border bp-radius"
-                      style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                    />
-                  </label>
-                  <label className="block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                    Database
-                    <input
-                      value={dbName}
-                      onChange={(e) => setDbName(e.target.value)}
-                      className="mt-1 w-full px-2 py-1.5 text-[12px] border bp-radius"
-                      style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                    />
-                  </label>
-                  <label className="block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                    Schema
-                    <input
-                      value={schema}
-                      onChange={(e) => setSchema(e.target.value)}
-                      placeholder="PUBLIC"
-                      className="mt-1 w-full px-2 py-1.5 text-[12px] border bp-radius"
-                      style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                    />
-                  </label>
-                  <label className="block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                    User
-                    <input
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      className="mt-1 w-full px-2 py-1.5 text-[12px] border bp-radius"
-                      style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                    />
-                  </label>
-                  <label className="block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                    Password
-                    <input
-                      type="password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      className="mt-1 w-full px-2 py-1.5 text-[12px] border bp-radius"
-                      style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                    />
-                  </label>
-                  <label className="block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                    Role (optional)
-                    <input
-                      value={role}
-                      onChange={(e) => setRole(e.target.value)}
-                      className="mt-1 w-full px-2 py-1.5 text-[12px] border bp-radius"
-                      style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                    />
-                  </label>
-                </div>
-              )}
-
-              <div className="flex justify-end pt-1">
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => void handleTestAndBrowse()}
-                  className="bp-btn-primary"
-                >
-                  {loading ? 'Connecting…' : 'Test & Browse Tables'}
-                </button>
+              <p className="m-0 leading-relaxed" style={{ color: 'var(--bp-ink-muted)' }}>
+                To protect credentials and persist connections across restarts, database DSNs and warehouse keys are configured in your platform&apos;s encrypted deployment settings rather than inside this workspace.
+              </p>
+              <div className="pt-1 text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
+                Supported read-only engines:{' '}
+                <span className="bp-mono" style={{ color: 'var(--bp-ink)' }}>
+                  PostgreSQL · SQL Server / Azure SQL · MySQL · Snowflake · BigQuery
+                </span>
               </div>
+              <p className="m-0 text-[11.5px]" style={{ color: 'var(--bp-ink-subtle)' }}>
+                Once connected by an administrator, click Connect here to pick which tables are exposed and inspect column structures.
+              </p>
             </div>
-          )}
-
-          {!showForm && (
+          ) : (
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <input
@@ -570,9 +307,9 @@ export const DatabaseConnectModal: React.FC<DatabaseConnectModalProps> = ({
           style={{ borderColor: 'var(--bp-border)', backgroundColor: 'var(--bp-surface)' }}
         >
           <button type="button" className="bp-btn" onClick={onClose}>
-            Cancel
+            {isExternal ? 'Cancel' : 'Close'}
           </button>
-          {!showForm && (
+          {isExternal && (
             <button
               type="button"
               disabled={saving || loading}

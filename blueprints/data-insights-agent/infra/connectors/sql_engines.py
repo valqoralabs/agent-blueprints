@@ -167,23 +167,6 @@ class ExternalSQLAdapter(ABC):
         }
 
 
-def _safe_dsn_location(dsn: str, fallback: str = "") -> str:
-    """Extract credential-free host:port/database hint from a DSN."""
-    clean = (dsn or "").strip()
-    if not clean:
-        return fallback
-    try:
-        parsed = urllib.parse.urlparse(clean)
-        host = parsed.hostname or ""
-        port = f":{parsed.port}" if parsed.port else ""
-        db = (parsed.path or "").lstrip("/")
-        if host:
-            return f"{host}{port}/{db}" if db else f"{host}{port}"
-    except Exception:
-        pass
-    return fallback
-
-
 class PostgresSQLAdapter(ExternalSQLAdapter):
     engine = "postgresql"
     origin_label = "external_postgres"
@@ -198,14 +181,6 @@ class PostgresSQLAdapter(ExternalSQLAdapter):
             from valqora.connectors import DBConnector
 
             self._connector = DBConnector(dsn=dsn, lazy_connect=True, max_rows_default=self.max_rows_default)
-
-    def status_summary(self, dsn_env: str = "VALQORA_CUSTOMER_DB_DSN") -> Dict[str, Any]:
-        s = super().status_summary(dsn_env=dsn_env)
-        hint = _safe_dsn_location(self.dsn, fallback="")
-        if hint:
-            s["location"] = hint
-            s["location_hint"] = hint
-        return s
 
     def execute_safe_query(
         self,
@@ -358,13 +333,6 @@ class MySQLAdapter(ExternalSQLAdapter):
             "safety": "READ_ONLY_VERIFIED",
         }
 
-    def status_summary(self, dsn_env: str = "VALQORA_CUSTOMER_DB_DSN") -> Dict[str, Any]:
-        s = super().status_summary(dsn_env=dsn_env)
-        hint = f"{self.host}:{self.port}/{self.database}".rstrip("/")
-        s["location"] = hint
-        s["location_hint"] = hint
-        return s
-
     def profile_tables(self) -> List[Dict[str, Any]]:
         tables_res = self.execute_safe_query(
             """
@@ -495,13 +463,6 @@ class MSSQLAdapter(ExternalSQLAdapter):
             "data": rows,
             "safety": "READ_ONLY_VERIFIED",
         }
-
-    def status_summary(self, dsn_env: str = "VALQORA_CUSTOMER_DB_DSN") -> Dict[str, Any]:
-        s = super().status_summary(dsn_env=dsn_env)
-        hint = f"{self.server}:{self.port}/{self.database}".rstrip("/")
-        s["location"] = hint
-        s["location_hint"] = hint
-        return s
 
     def profile_tables(self) -> List[Dict[str, Any]]:
         tables_res = self.execute_safe_query(
@@ -662,23 +623,11 @@ class SnowflakeAdapter(ExternalSQLAdapter):
     def __init__(
         self,
         *,
-        account: Optional[str] = None,
-        user: Optional[str] = None,
-        password: Optional[str] = None,
-        warehouse: Optional[str] = None,
-        database: Optional[str] = None,
-        schema: Optional[str] = None,
-        role: Optional[str] = None,
         max_rows_default: int = 200,
         connector: Any = None,
     ) -> None:
-        self.account = (account if account is not None else os.getenv("SNOWFLAKE_ACCOUNT") or "").strip()
-        self.user = (user if user is not None else os.getenv("SNOWFLAKE_USER") or "").strip()
-        self.password = password if password is not None else (os.getenv("SNOWFLAKE_PASSWORD") or "")
-        self.warehouse = (warehouse if warehouse is not None else os.getenv("SNOWFLAKE_WAREHOUSE") or "").strip()
-        self.database = (database if database is not None else os.getenv("SNOWFLAKE_DATABASE") or "").strip()
-        self.schema = (schema if schema is not None else os.getenv("SNOWFLAKE_SCHEMA") or "PUBLIC").strip() or "PUBLIC"
-        self.role = (role if role is not None else os.getenv("SNOWFLAKE_ROLE") or "").strip()
+        self.database = (os.getenv("SNOWFLAKE_DATABASE") or "").strip()
+        self.schema = (os.getenv("SNOWFLAKE_SCHEMA") or "PUBLIC").strip()
         self.max_rows_default = max(1, min(int(max_rows_default or 200), 500))
         self._connector = connector
 
@@ -687,25 +636,7 @@ class SnowflakeAdapter(ExternalSQLAdapter):
             return self._connector
         from valqora.connectors import SnowflakeConnector
 
-        kwargs: Dict[str, Any] = {
-            "max_rows_default": self.max_rows_default,
-            "lazy_connect": True,
-        }
-        for key, val in (
-            ("account", self.account),
-            ("user", self.user),
-            ("password", self.password),
-            ("warehouse", self.warehouse),
-            ("database", self.database),
-            ("schema", self.schema),
-            ("role", self.role),
-        ):
-            if val:
-                kwargs[key] = val
-        try:
-            self._connector = SnowflakeConnector(**kwargs)
-        except TypeError:
-            self._connector = SnowflakeConnector(max_rows_default=self.max_rows_default, lazy_connect=True)
+        self._connector = SnowflakeConnector(max_rows_default=self.max_rows_default, lazy_connect=True)
         return self._connector
 
     def execute_safe_query(
@@ -749,84 +680,8 @@ class SnowflakeAdapter(ExternalSQLAdapter):
 
     def status_summary(self, dsn_env: str = "SNOWFLAKE_ACCOUNT") -> Dict[str, Any]:
         s = super().status_summary(dsn_env="SNOWFLAKE_ACCOUNT")
-        loc = f"{self.database}.{self.schema}".strip(".") or self.account or "SNOWFLAKE_ACCOUNT"
-        s["location"] = loc
-        s["location_hint"] = loc
+        s["location"] = "SNOWFLAKE_ACCOUNT"
         return s
-
-
-def _build_dsn_from_params(engine: str, params: Mapping[str, Any]) -> str:
-    direct = str(params.get("dsn") or "").strip()
-    if direct:
-        return direct
-    host = str(params.get("host") or "").strip()
-    database = str(params.get("database") or "").strip()
-    username = urllib.parse.quote(str(params.get("username") or params.get("user") or ""), safe="")
-    password = urllib.parse.quote(str(params.get("password") or ""), safe="")
-    if not host or not database:
-        raise ValueError(f"Provide either a DSN or host and database for {engine}.")
-    default_port = {"postgresql": 5432, "mysql": 3306, "mssql": 1433}[engine]
-    port_raw = params.get("port")
-    port = int(port_raw) if str(port_raw or "").strip() else default_port
-    auth = f"{username}:{password}@" if username else ""
-    qs_parts: List[str] = []
-    if engine == "mssql":
-        schema = str(params.get("schema") or "").strip()
-        if schema:
-            qs_parts.append(f"schema={urllib.parse.quote(schema, safe='')}")
-        if params.get("ssl") is True or str(params.get("ssl") or "").lower() in ("1", "true", "yes", "require"):
-            qs_parts.append("encrypt=true")
-    elif engine == "mysql":
-        if params.get("ssl") is True or str(params.get("ssl") or "").lower() in ("1", "true", "yes", "require"):
-            qs_parts.append("ssl-mode=required")
-    elif engine == "postgresql":
-        if params.get("ssl") is True or str(params.get("ssl") or "").lower() in ("1", "true", "yes", "require"):
-            qs_parts.append("sslmode=require")
-    qs = f"?{'&'.join(qs_parts)}" if qs_parts else ""
-    return f"{engine}://{auth}{host}:{port}/{urllib.parse.quote(database, safe='')}{qs}"
-
-
-def build_sql_adapter_from_params(
-    engine: str,
-    params: Mapping[str, Any],
-    *,
-    max_rows_default: int = 200,
-) -> ExternalSQLAdapter:
-    """Instantiate a read-only external SQL adapter from structured UI/API parameters."""
-    norm = normalize_engine_name(engine)
-    if not norm:
-        raise ValueError(f"Unsupported SQL engine '{engine}'. Expected one of: {', '.join(SUPPORTED_SQL_ENGINES)}.")
-    if norm == "bigquery":
-        project_id = str(params.get("project_id") or "").strip()
-        if not project_id:
-            raise ValueError("BigQuery requires 'project_id'.")
-        return BigQueryAdapter(
-            project_id=project_id,
-            dataset=str(params.get("dataset") or "").strip(),
-            credentials_json=str(params.get("credentials_json") or "").strip(),
-            location=str(params.get("location") or "").strip() or None,
-            max_rows_default=max_rows_default,
-        )
-    if norm == "snowflake":
-        account = str(params.get("account") or "").strip()
-        if not account:
-            raise ValueError("Snowflake requires 'account'.")
-        return SnowflakeAdapter(
-            account=account,
-            user=str(params.get("user") or params.get("username") or "").strip(),
-            password=str(params.get("password") or ""),
-            warehouse=str(params.get("warehouse") or "").strip(),
-            database=str(params.get("database") or "").strip(),
-            schema=str(params.get("schema") or "PUBLIC").strip() or "PUBLIC",
-            role=str(params.get("role") or "").strip(),
-            max_rows_default=max_rows_default,
-        )
-    dsn = _build_dsn_from_params(norm, params)
-    if norm == "mysql":
-        return MySQLAdapter(dsn=dsn, max_rows_default=max_rows_default)
-    if norm == "mssql":
-        return MSSQLAdapter(dsn=dsn, max_rows_default=max_rows_default)
-    return PostgresSQLAdapter(dsn=dsn, max_rows_default=max_rows_default)
 
 
 def build_external_sql_adapter(config: Any) -> Optional[ExternalSQLAdapter]:

@@ -182,7 +182,6 @@ export interface DatabaseStatus {
   engine?: string;
   backend: string;
   read_only: boolean;
-  location_hint?: string;
   available_tables_count?: number | null;
   selected_tables_count?: number | null;
   supported_engines?: string[];
@@ -272,24 +271,6 @@ export async function fetchDatabaseTables(): Promise<{
   return readJson(res);
 }
 
-export async function connectDatabase(payload: Record<string, unknown>): Promise<{
-  status: string;
-  database: DatabaseStatus;
-  tables: ExternalTableInfo[];
-  selected_tables: string[] | null;
-  connectors: ConnectorsResponse;
-  sources: Omit<SourcesResponse, 'status' | 'dictionary'>;
-  dictionary: DictionaryEntry[];
-}> {
-  const res = await fetch('./api/connectors/database/connect', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  return readJson(res);
-}
-
 export async function saveSelectedDatabaseTables(tables: string[] | null): Promise<{
   status: string;
   selected_tables: string[] | null;
@@ -306,10 +287,7 @@ export async function saveSelectedDatabaseTables(tables: string[] | null): Promi
   return readJson(res);
 }
 
-export async function browseCloudDrive(
-  provider: string,
-  config?: Record<string, string>,
-): Promise<{
+export async function browseCloudDrive(provider: string): Promise<{
   status: string;
   provider: string;
   items: CloudBrowseItem[];
@@ -319,7 +297,7 @@ export async function browseCloudDrive(
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ provider, config: config || {} }),
+    body: JSON.stringify({ provider }),
   });
   return readJson(res);
 }

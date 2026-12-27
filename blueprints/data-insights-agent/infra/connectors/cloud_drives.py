@@ -1,4 +1,4 @@
-"""Cloud document, spreadsheet & SharePoint List connectors over HTTPX."""
+"""Cloud document, spreadsheet & SharePoint List connectors over HTTPX (credentials strictly from environment/secrets)."""
 
 from __future__ import annotations
 
@@ -71,17 +71,6 @@ _SP_HIDDEN_TEMPLATES = frozenset(
 
 def _utc_iso() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-
-
-def _cfg_val(overrides: Optional[Dict[str, str]], *keys: str, env_key: str = "") -> str:
-    if overrides:
-        for k in keys:
-            val = str(overrides.get(k) or "").strip()
-            if val:
-                return val
-    if env_key:
-        return (os.getenv(env_key) or "").strip()
-    return ""
 
 
 def _normalize_sharepoint_site_ref(raw_site: str) -> str:
@@ -188,18 +177,15 @@ def _filter_sp_fields(fields: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def _ms_graph_access_token(
-    overrides: Optional[Dict[str, str]] = None,
-    http_client: Optional[httpx.Client] = None,
-) -> str:
-    direct = _cfg_val(overrides, "access_token", "ms_graph_access_token", env_key="MS_GRAPH_ACCESS_TOKEN")
+def _ms_graph_access_token(http_client: Optional[httpx.Client] = None) -> str:
+    direct = (os.getenv("MS_GRAPH_ACCESS_TOKEN") or "").strip()
     if direct:
         return direct
-    tenant = _cfg_val(overrides, "tenant_id", "ms_graph_tenant_id", env_key="MS_GRAPH_TENANT_ID")
-    client_id = _cfg_val(overrides, "client_id", "ms_graph_client_id", env_key="MS_GRAPH_CLIENT_ID")
-    secret = _cfg_val(overrides, "client_secret", "ms_graph_client_secret", env_key="MS_GRAPH_CLIENT_SECRET")
+    tenant = (os.getenv("MS_GRAPH_TENANT_ID") or "").strip()
+    client_id = (os.getenv("MS_GRAPH_CLIENT_ID") or "").strip()
+    secret = (os.getenv("MS_GRAPH_CLIENT_SECRET") or "").strip()
     if not (tenant and client_id and secret):
-        raise ValueError("Missing Microsoft Graph credentials (access token or Tenant ID / Client ID / Client Secret).")
+        raise ValueError("Missing Microsoft Graph credentials (set MS_GRAPH_ACCESS_TOKEN or TENANT_ID/CLIENT_ID/CLIENT_SECRET in deployment settings).")
     token_url = f"https://login.microsoftonline.com/{urllib.parse.quote(tenant, safe='')}/oauth2/v2.0/token"
     data = {
         "grant_type": "client_credentials",
@@ -217,28 +203,22 @@ def _ms_graph_access_token(
         return str(resp.json()["access_token"])
 
 
-def _has_ms_graph_creds(overrides: Optional[Dict[str, str]] = None) -> bool:
-    if _cfg_val(overrides, "access_token", "ms_graph_access_token", env_key="MS_GRAPH_ACCESS_TOKEN"):
+def _has_ms_graph_creds() -> bool:
+    if (os.getenv("MS_GRAPH_ACCESS_TOKEN") or "").strip():
         return True
     return all(
-        (
-            _cfg_val(overrides, "tenant_id", "ms_graph_tenant_id", env_key="MS_GRAPH_TENANT_ID"),
-            _cfg_val(overrides, "client_id", "ms_graph_client_id", env_key="MS_GRAPH_CLIENT_ID"),
-            _cfg_val(overrides, "client_secret", "ms_graph_client_secret", env_key="MS_GRAPH_CLIENT_SECRET"),
-        )
+        (os.getenv(k) or "").strip()
+        for k in ("MS_GRAPH_TENANT_ID", "MS_GRAPH_CLIENT_ID", "MS_GRAPH_CLIENT_SECRET")
     )
 
 
-def _gdrive_access_token(
-    overrides: Optional[Dict[str, str]] = None,
-    http_client: Optional[httpx.Client] = None,
-) -> str:
-    direct = _cfg_val(overrides, "access_token", "gdrive_access_token", env_key="GDRIVE_ACCESS_TOKEN")
+def _gdrive_access_token(http_client: Optional[httpx.Client] = None) -> str:
+    direct = (os.getenv("GDRIVE_ACCESS_TOKEN") or "").strip()
     if direct:
         return direct
-    cid = _cfg_val(overrides, "client_id", "gdrive_client_id", env_key="GDRIVE_CLIENT_ID")
-    csec = _cfg_val(overrides, "client_secret", "gdrive_client_secret", env_key="GDRIVE_CLIENT_SECRET")
-    rtok = _cfg_val(overrides, "refresh_token", "gdrive_refresh_token", env_key="GDRIVE_REFRESH_TOKEN")
+    cid = (os.getenv("GDRIVE_CLIENT_ID") or "").strip()
+    csec = (os.getenv("GDRIVE_CLIENT_SECRET") or "").strip()
+    rtok = (os.getenv("GDRIVE_REFRESH_TOKEN") or "").strip()
     if cid and csec and rtok:
         token_url = "https://oauth2.googleapis.com/token"
         data = {
@@ -255,7 +235,7 @@ def _gdrive_access_token(
             resp = client.post(token_url, data=data)
             resp.raise_for_status()
             return str(resp.json()["access_token"])
-    sa_json = _cfg_val(overrides, "credentials_json", "gdrive_credentials_json", env_key="GDRIVE_CREDENTIALS_JSON")
+    sa_json = (os.getenv("GDRIVE_CREDENTIALS_JSON") or "").strip()
     if sa_json:
         from google.auth.transport.requests import Request  # type: ignore
         from google.oauth2 import service_account  # type: ignore
@@ -268,37 +248,30 @@ def _gdrive_access_token(
         creds.refresh(Request())
         return str(creds.token)
     raise ValueError(
-        "Missing Google Drive credentials (access token, OAuth refresh token, or Service Account JSON)."
+        "Missing Google Drive credentials (set GDRIVE_ACCESS_TOKEN, OAuth refresh token, or GDRIVE_CREDENTIALS_JSON in deployment settings)."
     )
 
 
-def _has_gdrive_creds(overrides: Optional[Dict[str, str]] = None) -> bool:
-    if _cfg_val(overrides, "access_token", "gdrive_access_token", env_key="GDRIVE_ACCESS_TOKEN"):
+def _has_gdrive_creds() -> bool:
+    if (os.getenv("GDRIVE_ACCESS_TOKEN") or "").strip():
         return True
-    if all(
-        (
-            _cfg_val(overrides, "client_id", "gdrive_client_id", env_key="GDRIVE_CLIENT_ID"),
-            _cfg_val(overrides, "client_secret", "gdrive_client_secret", env_key="GDRIVE_CLIENT_SECRET"),
-            _cfg_val(overrides, "refresh_token", "gdrive_refresh_token", env_key="GDRIVE_REFRESH_TOKEN"),
-        )
-    ):
+    if all((os.getenv(k) or "").strip() for k in ("GDRIVE_CLIENT_ID", "GDRIVE_CLIENT_SECRET", "GDRIVE_REFRESH_TOKEN")):
         return True
-    return bool(_cfg_val(overrides, "credentials_json", "gdrive_credentials_json", env_key="GDRIVE_CREDENTIALS_JSON"))
+    return bool((os.getenv("GDRIVE_CREDENTIALS_JSON") or "").strip())
 
 
 class SharePointConnector:
     id = "sharepoint"
     label = "SharePoint"
 
-    def is_configured(self, overrides: Optional[Dict[str, str]] = None) -> bool:
-        site = _cfg_val(overrides, "site_id", "site_url", "sharepoint_site_id", env_key="SHAREPOINT_SITE_ID")
-        return bool(site) and _has_ms_graph_creds(overrides)
+    def is_configured(self) -> bool:
+        return bool((os.getenv("SHAREPOINT_SITE_ID") or "").strip()) and _has_ms_graph_creds()
 
-    def _endpoints(self, overrides: Optional[Dict[str, str]] = None) -> Tuple[str, str, str]:
-        raw_site = _cfg_val(overrides, "site_id", "site_url", "sharepoint_site_id", env_key="SHAREPOINT_SITE_ID")
+    def _endpoints(self) -> Tuple[str, str, str]:
+        raw_site = (os.getenv("SHAREPOINT_SITE_ID") or "").strip()
         site_ref = _normalize_sharepoint_site_ref(raw_site)
-        drive_id = _cfg_val(overrides, "drive_id", "sharepoint_drive_id", env_key="SHAREPOINT_DRIVE_ID")
-        folder = _cfg_val(overrides, "folder_path", "sharepoint_folder_path", env_key="SHAREPOINT_FOLDER_PATH").strip("/")
+        drive_id = (os.getenv("SHAREPOINT_DRIVE_ID") or "").strip()
+        folder = (os.getenv("SHAREPOINT_FOLDER_PATH") or "").strip().strip("/")
         site_base = f"https://graph.microsoft.com/v1.0/sites/{urllib.parse.quote(site_ref, safe=':/')}"
         drive_base = (
             f"https://graph.microsoft.com/v1.0/drives/{urllib.parse.quote(drive_id, safe='')}"
@@ -312,23 +285,17 @@ class SharePointConnector:
         )
         return site_base, drive_base, list_url
 
-    def browse(
-        self,
-        *,
-        overrides: Optional[Dict[str, str]] = None,
-        http_client: Optional[httpx.Client] = None,
-    ) -> List[Dict[str, Any]]:
-        if not self.is_configured(overrides):
-            raise ValueError("SharePoint requires Site URL / Site ID and Microsoft Graph credentials.")
-        token = _ms_graph_access_token(overrides=overrides, http_client=http_client)
+    def browse(self, *, http_client: Optional[httpx.Client] = None) -> List[Dict[str, Any]]:
+        if not self.is_configured():
+            raise ValueError("SharePoint is not configured. Add SHAREPOINT_SITE_ID and Microsoft Graph credentials in deployment settings.")
+        token = _ms_graph_access_token(http_client=http_client)
         headers = {"Authorization": f"Bearer {token}"}
-        site_base, _, drive_children_url = self._endpoints(overrides)
+        site_base, _, drive_children_url = self._endpoints()
 
         own_client = http_client is None
         client = http_client or httpx.Client(timeout=30.0, follow_redirects=True)
         out: List[Dict[str, Any]] = []
         try:
-            # 1. Discover accessible SharePoint Lists (structured tables)
             try:
                 lresp = client.get(
                     f"{site_base}/lists",
@@ -363,7 +330,6 @@ class SharePointConnector:
             except Exception:
                 pass
 
-            # 2. Discover Document Library files (CSV, XLSX, Parquet, PDF, DOCX, etc.)
             dresp = client.get(drive_children_url, headers=headers)
             dresp.raise_for_status()
             for item in (dresp.json() or {}).get("value") or []:
@@ -397,14 +363,13 @@ class SharePointConnector:
         *,
         kind: str,
         name: str = "",
-        overrides: Optional[Dict[str, str]] = None,
         http_client: Optional[httpx.Client] = None,
     ) -> Dict[str, Any]:
-        if not self.is_configured(overrides):
-            raise ValueError("SharePoint requires Site URL / Site ID and Microsoft Graph credentials.")
-        token = _ms_graph_access_token(overrides=overrides, http_client=http_client)
+        if not self.is_configured():
+            raise ValueError("SharePoint is not configured. Add SHAREPOINT_SITE_ID and Microsoft Graph credentials in deployment settings.")
+        token = _ms_graph_access_token(http_client=http_client)
         headers = {"Authorization": f"Bearer {token}"}
-        site_base, drive_base, _ = self._endpoints(overrides)
+        site_base, drive_base, _ = self._endpoints()
         own_client = http_client is None
         client = http_client or httpx.Client(timeout=30.0, follow_redirects=True)
         try:
@@ -496,14 +461,13 @@ class SharePointConnector:
         sources_store: Any,
         items: List[Dict[str, Any]],
         *,
-        overrides: Optional[Dict[str, str]] = None,
         http_client: Optional[httpx.Client] = None,
     ) -> List[Dict[str, Any]]:
-        if not self.is_configured(overrides):
-            raise ValueError("SharePoint requires Site URL / Site ID and Microsoft Graph credentials.")
-        token = _ms_graph_access_token(overrides=overrides, http_client=http_client)
+        if not self.is_configured():
+            raise ValueError("SharePoint is not configured. Add SHAREPOINT_SITE_ID and Microsoft Graph credentials in deployment settings.")
+        token = _ms_graph_access_token(http_client=http_client)
         headers = {"Authorization": f"Bearer {token}"}
-        site_base, drive_base, _ = self._endpoints(overrides)
+        site_base, drive_base, _ = self._endpoints()
         own_client = http_client is None
         client = http_client or httpx.Client(timeout=30.0, follow_redirects=True)
         imported: List[Dict[str, Any]] = []
@@ -563,14 +527,13 @@ class SharePointConnector:
         sources_store: Any,
         *,
         force: bool = False,
-        overrides: Optional[Dict[str, str]] = None,
         http_client: Optional[httpx.Client] = None,
     ) -> Dict[str, Any]:
-        if not self.is_configured(overrides):
+        if not self.is_configured():
             raise ValueError("SharePoint requires SHAREPOINT_SITE_ID and MS Graph credentials.")
-        token = _ms_graph_access_token(overrides=overrides, http_client=http_client)
+        token = _ms_graph_access_token(http_client=http_client)
         headers = {"Authorization": f"Bearer {token}"}
-        _, base, list_url = self._endpoints(overrides)
+        _, base, list_url = self._endpoints()
         existing_docs = {str(d.get("filename") or "").lower() for d in sources_store.list_documents()}
         own_client = http_client is None
         client = http_client or httpx.Client(timeout=30.0, follow_redirects=True)
@@ -610,19 +573,16 @@ class OneDriveConnector:
     id = "onedrive"
     label = "OneDrive"
 
-    def is_configured(self, overrides: Optional[Dict[str, str]] = None) -> bool:
+    def is_configured(self) -> bool:
         has_scope = any(
-            (
-                _cfg_val(overrides, "user_id", "onedrive_user_id", env_key="ONEDRIVE_USER_ID"),
-                _cfg_val(overrides, "folder_path", "onedrive_folder_path", env_key="ONEDRIVE_FOLDER_PATH"),
-                _cfg_val(overrides, "enabled", "onedrive_enabled", env_key="ONEDRIVE_ENABLED"),
-            )
+            (os.getenv(k) or "").strip()
+            for k in ("ONEDRIVE_USER_ID", "ONEDRIVE_FOLDER_PATH", "ONEDRIVE_ENABLED")
         )
-        return (has_scope or bool(overrides and _has_ms_graph_creds(overrides))) and _has_ms_graph_creds(overrides)
+        return has_scope and _has_ms_graph_creds()
 
-    def _endpoints(self, overrides: Optional[Dict[str, str]] = None) -> Tuple[str, str]:
-        user_id = _cfg_val(overrides, "user_id", "onedrive_user_id", env_key="ONEDRIVE_USER_ID")
-        folder = _cfg_val(overrides, "folder_path", "onedrive_folder_path", env_key="ONEDRIVE_FOLDER_PATH").strip("/")
+    def _endpoints(self) -> Tuple[str, str]:
+        user_id = (os.getenv("ONEDRIVE_USER_ID") or "").strip()
+        folder = (os.getenv("ONEDRIVE_FOLDER_PATH") or "").strip().strip("/")
         base = (
             f"https://graph.microsoft.com/v1.0/users/{urllib.parse.quote(user_id, safe='')}/drive"
             if user_id
@@ -635,17 +595,12 @@ class OneDriveConnector:
         )
         return base, list_url
 
-    def browse(
-        self,
-        *,
-        overrides: Optional[Dict[str, str]] = None,
-        http_client: Optional[httpx.Client] = None,
-    ) -> List[Dict[str, Any]]:
-        if not self.is_configured(overrides):
-            raise ValueError("OneDrive requires Microsoft Graph credentials.")
-        token = _ms_graph_access_token(overrides=overrides, http_client=http_client)
+    def browse(self, *, http_client: Optional[httpx.Client] = None) -> List[Dict[str, Any]]:
+        if not self.is_configured():
+            raise ValueError("OneDrive is not configured. Add ONEDRIVE_USER_ID and Microsoft Graph credentials in deployment settings.")
+        token = _ms_graph_access_token(http_client=http_client)
         headers = {"Authorization": f"Bearer {token}"}
-        _, list_url = self._endpoints(overrides)
+        _, list_url = self._endpoints()
         own_client = http_client is None
         client = http_client or httpx.Client(timeout=30.0, follow_redirects=True)
         out: List[Dict[str, Any]] = []
@@ -682,9 +637,10 @@ class OneDriveConnector:
         *,
         kind: str,
         name: str = "",
-        overrides: Optional[Dict[str, str]] = None,
         http_client: Optional[httpx.Client] = None,
     ) -> Dict[str, Any]:
+        if not self.is_configured():
+            raise ValueError("OneDrive is not configured. Add ONEDRIVE_USER_ID and Microsoft Graph credentials in deployment settings.")
         if kind != "table_file":
             return {
                 "item_id": item_id,
@@ -693,9 +649,9 @@ class OneDriveConnector:
                 "note": "Document will be extracted (with OCR fallback for scanned PDFs/images) and indexed for cited search.",
                 "columns": [],
             }
-        token = _ms_graph_access_token(overrides=overrides, http_client=http_client)
+        token = _ms_graph_access_token(http_client=http_client)
         headers = {"Authorization": f"Bearer {token}"}
-        base, _ = self._endpoints(overrides)
+        base, _ = self._endpoints()
         own_client = http_client is None
         client = http_client or httpx.Client(timeout=30.0, follow_redirects=True)
         try:
@@ -718,12 +674,13 @@ class OneDriveConnector:
         sources_store: Any,
         items: List[Dict[str, Any]],
         *,
-        overrides: Optional[Dict[str, str]] = None,
         http_client: Optional[httpx.Client] = None,
     ) -> List[Dict[str, Any]]:
-        token = _ms_graph_access_token(overrides=overrides, http_client=http_client)
+        if not self.is_configured():
+            raise ValueError("OneDrive is not configured. Add ONEDRIVE_USER_ID and Microsoft Graph credentials in deployment settings.")
+        token = _ms_graph_access_token(http_client=http_client)
         headers = {"Authorization": f"Bearer {token}"}
-        base, _ = self._endpoints(overrides)
+        base, _ = self._endpoints()
         own_client = http_client is None
         client = http_client or httpx.Client(timeout=30.0, follow_redirects=True)
         imported: List[Dict[str, Any]] = []
@@ -760,14 +717,13 @@ class OneDriveConnector:
         sources_store: Any,
         *,
         force: bool = False,
-        overrides: Optional[Dict[str, str]] = None,
         http_client: Optional[httpx.Client] = None,
     ) -> Dict[str, Any]:
-        if not self.is_configured(overrides):
+        if not self.is_configured():
             raise ValueError("OneDrive requires ONEDRIVE_USER_ID (or ONEDRIVE_ENABLED=1) and MS Graph credentials.")
-        token = _ms_graph_access_token(overrides=overrides, http_client=http_client)
+        token = _ms_graph_access_token(http_client=http_client)
         headers = {"Authorization": f"Bearer {token}"}
-        base, list_url = self._endpoints(overrides)
+        base, list_url = self._endpoints()
         existing_docs = {str(d.get("filename") or "").lower() for d in sources_store.list_documents()}
         own_client = http_client is None
         client = http_client or httpx.Client(timeout=30.0, follow_redirects=True)
@@ -807,20 +763,14 @@ class GoogleDriveConnector:
     id = "google_drive"
     label = "Google Drive"
 
-    def is_configured(self, overrides: Optional[Dict[str, str]] = None) -> bool:
-        folder_id = _cfg_val(overrides, "folder_id", "gdrive_folder_id", env_key="GDRIVE_FOLDER_ID")
-        return bool(folder_id) and _has_gdrive_creds(overrides)
+    def is_configured(self) -> bool:
+        return bool((os.getenv("GDRIVE_FOLDER_ID") or "").strip()) and _has_gdrive_creds()
 
-    def browse(
-        self,
-        *,
-        overrides: Optional[Dict[str, str]] = None,
-        http_client: Optional[httpx.Client] = None,
-    ) -> List[Dict[str, Any]]:
-        if not self.is_configured(overrides):
-            raise ValueError("Google Drive requires Folder ID and Google credentials.")
-        folder_id = _cfg_val(overrides, "folder_id", "gdrive_folder_id", env_key="GDRIVE_FOLDER_ID")
-        token = _gdrive_access_token(overrides=overrides, http_client=http_client)
+    def browse(self, *, http_client: Optional[httpx.Client] = None) -> List[Dict[str, Any]]:
+        if not self.is_configured():
+            raise ValueError("Google Drive is not configured. Add GDRIVE_FOLDER_ID and Google Drive credentials in deployment settings.")
+        folder_id = (os.getenv("GDRIVE_FOLDER_ID") or "").strip()
+        token = _gdrive_access_token(http_client=http_client)
         headers = {"Authorization": f"Bearer {token}"}
         safe_folder = folder_id.replace("'", "")
         params = {
@@ -906,9 +856,10 @@ class GoogleDriveConnector:
         *,
         kind: str,
         name: str = "",
-        overrides: Optional[Dict[str, str]] = None,
         http_client: Optional[httpx.Client] = None,
     ) -> Dict[str, Any]:
+        if not self.is_configured():
+            raise ValueError("Google Drive is not configured. Add GDRIVE_FOLDER_ID and Google Drive credentials in deployment settings.")
         if kind != "table_file":
             return {
                 "item_id": item_id,
@@ -917,7 +868,7 @@ class GoogleDriveConnector:
                 "note": "Document will be extracted (with OCR fallback for scanned PDFs/images) and indexed for cited search.",
                 "columns": [],
             }
-        token = _gdrive_access_token(overrides=overrides, http_client=http_client)
+        token = _gdrive_access_token(http_client=http_client)
         headers = {"Authorization": f"Bearer {token}"}
         own_client = http_client is None
         client = http_client or httpx.Client(timeout=30.0, follow_redirects=True)
@@ -934,10 +885,11 @@ class GoogleDriveConnector:
         sources_store: Any,
         items: List[Dict[str, Any]],
         *,
-        overrides: Optional[Dict[str, str]] = None,
         http_client: Optional[httpx.Client] = None,
     ) -> List[Dict[str, Any]]:
-        token = _gdrive_access_token(overrides=overrides, http_client=http_client)
+        if not self.is_configured():
+            raise ValueError("Google Drive is not configured. Add GDRIVE_FOLDER_ID and Google Drive credentials in deployment settings.")
+        token = _gdrive_access_token(http_client=http_client)
         headers = {"Authorization": f"Bearer {token}"}
         own_client = http_client is None
         client = http_client or httpx.Client(timeout=30.0, follow_redirects=True)
@@ -968,13 +920,12 @@ class GoogleDriveConnector:
         sources_store: Any,
         *,
         force: bool = False,
-        overrides: Optional[Dict[str, str]] = None,
         http_client: Optional[httpx.Client] = None,
     ) -> Dict[str, Any]:
-        if not self.is_configured(overrides):
+        if not self.is_configured():
             raise ValueError("Google Drive requires GDRIVE_FOLDER_ID and Google OAuth or service-account credentials.")
-        folder_id = _cfg_val(overrides, "folder_id", "gdrive_folder_id", env_key="GDRIVE_FOLDER_ID")
-        token = _gdrive_access_token(overrides=overrides, http_client=http_client)
+        folder_id = (os.getenv("GDRIVE_FOLDER_ID") or "").strip()
+        token = _gdrive_access_token(http_client=http_client)
         headers = {"Authorization": f"Bearer {token}"}
         safe_folder = folder_id.replace("'", "")
         params = {
@@ -1039,7 +990,7 @@ class GoogleDriveConnector:
 
 
 class CloudDriveManager:
-    """Thread-safe registry, runtime credential store & explorer for SharePoint, OneDrive, and Google Drive."""
+    """Thread-safe registry & explorer for SharePoint, OneDrive, and Google Drive (configured via env/secrets)."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -1048,42 +999,21 @@ class CloudDriveManager:
             "onedrive": OneDriveConnector(),
             "google_drive": GoogleDriveConnector(),
         }
-        self._configs: Dict[str, Dict[str, str]] = {cid: {} for cid in self._connectors}
         self._state: Dict[str, Dict[str, Any]] = {
             cid: {"last_synced_at": "", "files_synced": 0, "last_error": ""}
             for cid in self._connectors
         }
-
-    def configure(self, provider: str, config: Dict[str, Any]) -> None:
-        """Store non-empty runtime credential/scope overrides for one provider (never returned in status)."""
-        cid = (provider or "").strip().lower()
-        if cid not in self._connectors:
-            raise ValueError(f"Unknown cloud drive provider '{cid}'.")
-        with self._lock:
-            merged = dict(self._configs.get(cid) or {})
-            for k, v in (config or {}).items():
-                if v is None:
-                    continue
-                sv = str(v).strip()
-                if sv:
-                    merged[str(k).strip().lower()] = sv
-            self._configs[cid] = merged
-
-    def _get_overrides(self, cid: str) -> Dict[str, str]:
-        with self._lock:
-            return dict(self._configs.get(cid) or {})
 
     def status(self) -> List[Dict[str, Any]]:
         with self._lock:
             out: List[Dict[str, Any]] = []
             for cid, conn in self._connectors.items():
                 st = self._state[cid]
-                ov = self._configs.get(cid) or {}
                 out.append(
                     {
                         "id": cid,
                         "label": conn.label,
-                        "configured": conn.is_configured(ov),
+                        "configured": conn.is_configured(),
                         "last_synced_at": st["last_synced_at"],
                         "files_synced": st["files_synced"],
                         "last_error": st["last_error"],
@@ -1091,16 +1021,11 @@ class CloudDriveManager:
                 )
             return out
 
-    def browse(
-        self,
-        provider: str,
-        *,
-        http_client: Optional[httpx.Client] = None,
-    ) -> List[Dict[str, Any]]:
+    def browse(self, provider: str, *, http_client: Optional[httpx.Client] = None) -> List[Dict[str, Any]]:
         cid = (provider or "").strip().lower()
         if cid not in self._connectors:
             raise ValueError(f"Unknown cloud drive provider '{cid}'.")
-        return self._connectors[cid].browse(overrides=self._get_overrides(cid), http_client=http_client)
+        return self._connectors[cid].browse(http_client=http_client)
 
     def preview_item(
         self,
@@ -1120,7 +1045,6 @@ class CloudDriveManager:
             item_id,
             kind=kind,
             name=name,
-            overrides=self._get_overrides(cid),
             http_client=http_client,
         )
 
@@ -1138,7 +1062,6 @@ class CloudDriveManager:
         imported = self._connectors[cid].import_items(
             sources_store,
             items,
-            overrides=self._get_overrides(cid),
             http_client=http_client,
         )
         with self._lock:
@@ -1161,7 +1084,7 @@ class CloudDriveManager:
         targets = (
             [(target_id, self._connectors[target_id])]
             if target_id and target_id in self._connectors
-            else [(cid, c) for cid, c in self._connectors.items() if c.is_configured(self._get_overrides(cid))]
+            else [(cid, c) for cid, c in self._connectors.items() if c.is_configured()]
         )
         if target_id and target_id not in self._connectors:
             raise ValueError(f"Unknown cloud drive provider '{target_id}'. Expected: sharepoint, onedrive, google_drive.")
@@ -1169,7 +1092,7 @@ class CloudDriveManager:
         results: List[Dict[str, Any]] = []
         for cid, conn in targets:
             try:
-                res = conn.sync(sources_store, force=force, overrides=self._get_overrides(cid), http_client=http_client)
+                res = conn.sync(sources_store, force=force, http_client=http_client)
                 with self._lock:
                     self._state[cid] = {
                         "last_synced_at": _utc_iso(),

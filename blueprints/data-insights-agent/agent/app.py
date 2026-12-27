@@ -326,37 +326,10 @@ def api_save_database_tables(ctx: RequestContext) -> Dict[str, Any]:
     }
 
 
-@app.route("/api/connectors/database/connect", methods=("POST",))
-def api_connect_database(ctx: RequestContext) -> Dict[str, Any]:
-    from infra.connectors.sql_engines import build_sql_adapter_from_params
-
-    payload = ctx.json(default={}) or {}
-    engine = str(payload.get("engine") or "postgresql").strip().lower()
-    adapter = build_sql_adapter_from_params(engine, payload, max_rows_default=cfg.data.max_rows)
-    # Verify connectivity & discover schema before switching active adapter
-    adapter.profile_tables()
-    db.set_external_adapter(adapter, engine=adapter.engine)
-    sources.invalidate_external_cache()
-    app.flow_data["system_prompt"] = build_system_prompt(db.config)
-    tables = sources.browse_external_tables(force=True)
-    return {
-        "status": "ok",
-        "database": db.status_summary(),
-        "tables": tables,
-        "selected_tables": sources.get_selected_external_tables(),
-        "connectors": _connectors_payload(),
-        "sources": sources.list_sources(),
-        "dictionary": sources.get_data_dictionary(),
-    }
-
-
 @app.route("/api/connectors/cloud/browse", methods=("POST",))
 def api_browse_cloud_drive(ctx: RequestContext) -> Dict[str, Any]:
     payload = ctx.json(default={}) or {}
     provider = str(payload.get("provider") or "").strip().lower()
-    cfg_overrides = payload.get("config")
-    if isinstance(cfg_overrides, dict) and cfg_overrides:
-        cloud_drives.configure(provider, cfg_overrides)
     items = cloud_drives.browse(provider)
     return {
         "status": "ok",

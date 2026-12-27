@@ -37,6 +37,21 @@ const KIND_LABELS: Record<CloudBrowseItem['kind'], string> = {
   document: 'Document',
 };
 
+const SECRET_HINTS: Record<string, { scope: string; auth: string }> = {
+  sharepoint: {
+    scope: 'SHAREPOINT_SITE_ID (optional: SHAREPOINT_FOLDER_PATH, SHAREPOINT_DRIVE_ID)',
+    auth: 'MS_GRAPH_TENANT_ID, MS_GRAPH_CLIENT_ID, MS_GRAPH_CLIENT_SECRET',
+  },
+  onedrive: {
+    scope: 'ONEDRIVE_USER_ID (optional: ONEDRIVE_FOLDER_PATH)',
+    auth: 'MS_GRAPH_TENANT_ID, MS_GRAPH_CLIENT_ID, MS_GRAPH_CLIENT_SECRET',
+  },
+  google_drive: {
+    scope: 'GDRIVE_FOLDER_ID',
+    auth: 'GDRIVE_CREDENTIALS_JSON (or GDRIVE_CLIENT_ID, GDRIVE_CLIENT_SECRET, GDRIVE_REFRESH_TOKEN)',
+  },
+};
+
 export const CloudConnectModal: React.FC<CloudConnectModalProps> = ({
   drive,
   onClose,
@@ -44,19 +59,6 @@ export const CloudConnectModal: React.FC<CloudConnectModalProps> = ({
   onUpdated,
 }) => {
   const provider = drive?.id || '';
-  const [showAuth, setShowAuth] = useState(true);
-  const [authMode, setAuthMode] = useState<'token' | 'app'>('token');
-  const [siteId, setSiteId] = useState('');
-  const [folderPath, setFolderPath] = useState('');
-  const [userId, setUserId] = useState('');
-  const [folderId, setFolderId] = useState('');
-  const [accessToken, setAccessToken] = useState('');
-  const [tenantId, setTenantId] = useState('');
-  const [clientId, setClientId] = useState('');
-  const [clientSecret, setClientSecret] = useState('');
-  const [refreshToken, setRefreshToken] = useState('');
-  const [serviceAccountJson, setServiceAccountJson] = useState('');
-
   const [items, setItems] = useState<CloudBrowseItem[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [previews, setPreviews] = useState<Record<string, CloudItemStructurePreview>>({});
@@ -78,17 +80,13 @@ export const CloudConnectModal: React.FC<CloudConnectModalProps> = ({
     setDrafts({});
     setFilter('');
     if (drive.configured) {
-      setShowAuth(false);
       setLoading(true);
       browseCloudDrive(drive.id)
         .then((res) => setItems(res.items || []))
         .catch((err) => {
-          setShowAuth(true);
-          setError(err instanceof Error ? err.message : 'Unable to browse source.');
+          setError(err instanceof Error ? err.message : 'Unable to browse accessible items.');
         })
         .finally(() => setLoading(false));
-    } else {
-      setShowAuth(true);
     }
   }, [drive]);
 
@@ -105,52 +103,7 @@ export const CloudConnectModal: React.FC<CloudConnectModalProps> = ({
 
   if (!drive) return null;
 
-  const buildConfig = (): Record<string, string> => {
-    const cfg: Record<string, string> = {};
-    if (provider === 'sharepoint') {
-      if (siteId.trim()) cfg.site_id = siteId.trim();
-      if (folderPath.trim()) cfg.folder_path = folderPath.trim();
-      if (authMode === 'token' && accessToken.trim()) cfg.access_token = accessToken.trim();
-      if (authMode === 'app') {
-        if (tenantId.trim()) cfg.tenant_id = tenantId.trim();
-        if (clientId.trim()) cfg.client_id = clientId.trim();
-        if (clientSecret.trim()) cfg.client_secret = clientSecret.trim();
-      }
-    } else if (provider === 'onedrive') {
-      if (userId.trim()) cfg.user_id = userId.trim();
-      if (folderPath.trim()) cfg.folder_path = folderPath.trim();
-      if (authMode === 'token' && accessToken.trim()) cfg.access_token = accessToken.trim();
-      if (authMode === 'app') {
-        if (tenantId.trim()) cfg.tenant_id = tenantId.trim();
-        if (clientId.trim()) cfg.client_id = clientId.trim();
-        if (clientSecret.trim()) cfg.client_secret = clientSecret.trim();
-      }
-    } else if (provider === 'google_drive') {
-      if (folderId.trim()) cfg.folder_id = folderId.trim();
-      if (authMode === 'token' && accessToken.trim()) cfg.access_token = accessToken.trim();
-      if (authMode === 'app') {
-        if (serviceAccountJson.trim()) cfg.credentials_json = serviceAccountJson.trim();
-        if (clientId.trim()) cfg.client_id = clientId.trim();
-        if (clientSecret.trim()) cfg.client_secret = clientSecret.trim();
-        if (refreshToken.trim()) cfg.refresh_token = refreshToken.trim();
-      }
-    }
-    return cfg;
-  };
-
-  const handleConnectBrowse = async () => {
-    setError(null);
-    setLoading(true);
-    try {
-      const res = await browseCloudDrive(provider, buildConfig());
-      setItems(res.items || []);
-      setShowAuth(false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to connect and list items.');
-    } finally {
-      setLoading(false);
-    }
-  };
+  const secretHint = SECRET_HINTS[provider] || SECRET_HINTS.sharepoint;
 
   const handleInspectStructure = async (item: CloudBrowseItem) => {
     if (previews[item.id]) {
@@ -232,13 +185,6 @@ export const CloudConnectModal: React.FC<CloudConnectModalProps> = ({
     }
   };
 
-  const helperLabel =
-    provider === 'sharepoint'
-      ? 'Inspect accessible SharePoint Lists and Document Library files, configure columns & types, and connect.'
-      : provider === 'onedrive'
-        ? 'Browse OneDrive spreadsheets, Parquet files, and documents before importing.'
-        : 'Browse Google Drive folders (Google Sheets & Docs supported) and inspect tabular structure before importing.';
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
@@ -262,30 +208,21 @@ export const CloudConnectModal: React.FC<CloudConnectModalProps> = ({
                 Connect {drive.label}
               </div>
               <div className="text-[11px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                {helperLabel}
+                {drive.configured
+                  ? 'Select accessible lists, spreadsheets, or documents and inspect their structure before importing.'
+                  : `${drive.label} credentials are managed centrally in deployment settings.`}
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            {items.length > 0 && (
-              <button
-                type="button"
-                className="bp-btn"
-                onClick={() => setShowAuth((s) => !s)}
-              >
-                {showAuth ? 'Hide credentials' : 'Edit connection'}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1 border-0 bg-transparent cursor-pointer"
-              style={{ color: 'var(--bp-ink-muted)' }}
-              aria-label="Close"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 border-0 bg-transparent cursor-pointer"
+            style={{ color: 'var(--bp-ink-muted)' }}
+            aria-label="Close"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
@@ -317,191 +254,51 @@ export const CloudConnectModal: React.FC<CloudConnectModalProps> = ({
             </div>
           )}
 
-          {showAuth && (
-            <div className="space-y-3 border bp-radius p-3.5" style={{ borderColor: 'var(--bp-border)', backgroundColor: 'var(--bp-surface-alt)' }}>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {provider === 'sharepoint' && (
-                  <>
-                    <label className="block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                      SharePoint Site URL or Site ID
-                      <input
-                        value={siteId}
-                        onChange={(e) => setSiteId(e.target.value)}
-                        placeholder="contoso.sharepoint.com:/sites/operations"
-                        className="mt-1 w-full px-2 py-1.5 text-[12px] bp-mono border bp-radius"
-                        style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                      />
-                    </label>
-                    <label className="block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                      Document Library Folder (optional)
-                      <input
-                        value={folderPath}
-                        onChange={(e) => setFolderPath(e.target.value)}
-                        placeholder="Shared Reports/2026"
-                        className="mt-1 w-full px-2 py-1.5 text-[12px] border bp-radius"
-                        style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                      />
-                    </label>
-                  </>
-                )}
-
-                {provider === 'onedrive' && (
-                  <>
-                    <label className="block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                      User ID or Email (optional)
-                      <input
-                        value={userId}
-                        onChange={(e) => setUserId(e.target.value)}
-                        placeholder="analyst@company.com"
-                        className="mt-1 w-full px-2 py-1.5 text-[12px] border bp-radius"
-                        style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                      />
-                    </label>
-                    <label className="block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                      Folder Path (optional)
-                      <input
-                        value={folderPath}
-                        onChange={(e) => setFolderPath(e.target.value)}
-                        placeholder="Operations/Exports"
-                        className="mt-1 w-full px-2 py-1.5 text-[12px] border bp-radius"
-                        style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                      />
-                    </label>
-                  </>
-                )}
-
-                {provider === 'google_drive' && (
-                  <label className="sm:col-span-2 block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                    Google Drive Folder ID
-                    <input
-                      value={folderId}
-                      onChange={(e) => setFolderId(e.target.value)}
-                      placeholder="1AbCdEfGhIjKlMnOpQrStUvWxYz"
-                      className="mt-1 w-full px-2 py-1.5 text-[12px] bp-mono border bp-radius"
-                      style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                    />
-                  </label>
-                )}
+          {!drive.configured ? (
+            <div
+              className="border bp-radius p-4 space-y-3 text-[12.5px]"
+              style={{ borderColor: 'var(--bp-border)', backgroundColor: 'var(--bp-surface-alt)', color: 'var(--bp-ink-2)' }}
+            >
+              <div className="font-medium" style={{ color: 'var(--bp-ink)' }}>
+                Configured via Deployment Settings
               </div>
-
-              <div className="flex items-center gap-2 pt-1">
-                <button
-                  type="button"
-                  className={authMode === 'token' ? 'bp-btn-primary' : 'bp-btn'}
-                  onClick={() => setAuthMode('token')}
-                >
-                  Access Token
-                </button>
-                <button
-                  type="button"
-                  className={authMode === 'app' ? 'bp-btn-primary' : 'bp-btn'}
-                  onClick={() => setAuthMode('app')}
-                >
-                  {provider === 'google_drive' ? 'Service Account / OAuth' : 'Azure App Credentials'}
-                </button>
-              </div>
-
-              {authMode === 'token' ? (
-                <label className="block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                  Read-only Access Token
-                  <input
-                    type="password"
-                    value={accessToken}
-                    onChange={(e) => setAccessToken(e.target.value)}
-                    placeholder="Bearer token (kept strictly in memory)"
-                    className="mt-1 w-full px-2 py-1.5 text-[12px] bp-mono border bp-radius"
-                    style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                  />
-                </label>
-              ) : provider === 'google_drive' ? (
-                <div className="space-y-2.5">
-                  <label className="block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                    Service Account JSON
-                    <textarea
-                      rows={3}
-                      value={serviceAccountJson}
-                      onChange={(e) => setServiceAccountJson(e.target.value)}
-                      className="mt-1 w-full px-2 py-1.5 text-[11.5px] bp-mono border bp-radius"
-                      style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                    />
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
-                    <input
-                      placeholder="OAuth Client ID"
-                      value={clientId}
-                      onChange={(e) => setClientId(e.target.value)}
-                      className="px-2 py-1.5 text-[12px] border bp-radius"
-                      style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                    />
-                    <input
-                      type="password"
-                      placeholder="Client Secret"
-                      value={clientSecret}
-                      onChange={(e) => setClientSecret(e.target.value)}
-                      className="px-2 py-1.5 text-[12px] border bp-radius"
-                      style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                    />
-                    <input
-                      type="password"
-                      placeholder="Refresh Token"
-                      value={refreshToken}
-                      onChange={(e) => setRefreshToken(e.target.value)}
-                      className="px-2 py-1.5 text-[12px] border bp-radius"
-                      style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                    />
+              <p className="m-0 leading-relaxed" style={{ color: 'var(--bp-ink-muted)' }}>
+                Access tokens and service credentials are never entered in this app. Ask an administrator to add the encrypted secrets below in your platform&apos;s deployment settings so the connection persists across restarts.
+              </p>
+              <div
+                className="border bp-radius p-3 space-y-2 text-[11.5px]"
+                style={{ borderColor: 'var(--bp-border)', backgroundColor: 'var(--bp-bg)' }}
+              >
+                <div>
+                  <div className="uppercase tracking-[0.04em] text-[10.5px] font-semibold" style={{ color: 'var(--bp-ink-subtle)' }}>
+                    Scope
+                  </div>
+                  <div className="bp-mono mt-0.5" style={{ color: 'var(--bp-ink)' }}>
+                    {secretHint.scope}
                   </div>
                 </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <label className="block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                    Tenant ID
-                    <input
-                      value={tenantId}
-                      onChange={(e) => setTenantId(e.target.value)}
-                      className="mt-1 w-full px-2 py-1.5 text-[12px] bp-mono border bp-radius"
-                      style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                    />
-                  </label>
-                  <label className="block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                    Client ID
-                    <input
-                      value={clientId}
-                      onChange={(e) => setClientId(e.target.value)}
-                      className="mt-1 w-full px-2 py-1.5 text-[12px] bp-mono border bp-radius"
-                      style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                    />
-                  </label>
-                  <label className="block text-[11.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                    Client Secret
-                    <input
-                      type="password"
-                      value={clientSecret}
-                      onChange={(e) => setClientSecret(e.target.value)}
-                      className="mt-1 w-full px-2 py-1.5 text-[12px] bp-mono border bp-radius"
-                      style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)', color: 'var(--bp-ink)' }}
-                    />
-                  </label>
+                <div>
+                  <div className="uppercase tracking-[0.04em] text-[10.5px] font-semibold" style={{ color: 'var(--bp-ink-subtle)' }}>
+                    Credentials (Secret)
+                  </div>
+                  <div className="bp-mono mt-0.5" style={{ color: 'var(--bp-ink)' }}>
+                    {secretHint.auth}
+                  </div>
                 </div>
-              )}
-
-              <div className="flex items-center justify-between pt-1">
-                <span className="text-[11px]" style={{ color: 'var(--bp-ink-subtle)' }}>
-                  Credentials can also be supplied via Studio Secrets environment variables.
-                </span>
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => void handleConnectBrowse()}
-                  className="bp-btn-primary"
-                  data-testid="cloud-connect-browse"
-                >
-                  {loading ? 'Connecting…' : 'Connect & Inspect'}
-                </button>
               </div>
+              <p className="m-0 text-[11.5px]" style={{ color: 'var(--bp-ink-subtle)' }}>
+                Once enabled, clicking Connect here opens the live {drive.label} explorer where you can pick lists, tables, and files and configure columns &amp; types before importing.
+              </p>
             </div>
-          )}
-
-          {items.length > 0 && (
+          ) : loading ? (
+            <div className="py-10 text-center text-[12.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
+              Loading accessible {drive.label} items…
+            </div>
+          ) : items.length === 0 ? (
+            <div className="py-10 text-center text-[12.5px]" style={{ color: 'var(--bp-ink-muted)' }}>
+              No supported lists, tables, or documents found in the configured {drive.label} scope.
+            </div>
+          ) : (
             <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-3">
                 <input
@@ -666,7 +463,7 @@ export const CloudConnectModal: React.FC<CloudConnectModalProps> = ({
           <button type="button" className="bp-btn" onClick={onClose}>
             Close
           </button>
-          {items.length > 0 && (
+          {drive.configured && items.length > 0 && (
             <button
               type="button"
               disabled={importing || selectedIds.size === 0}

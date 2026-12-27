@@ -330,7 +330,7 @@ def test_database_table_selection_persistence_and_dictionary_filtering(tmp_path:
     adapter = PostgresSQLAdapter("postgresql://ro:s3cr3tpass@db.example.com:5432/analytics", connector=fake_conn)
     status = db.set_external_adapter(adapter)
     assert "s3cr3tpass" not in str(status)
-    assert status["location_hint"] == "db.example.com:5432/analytics"
+    assert "db.example.com" not in str(status)
 
     store = SourcesStore(cfg, db=db, skip_default_seed=True)
     # Initial state: all discovered tables enabled
@@ -358,13 +358,11 @@ def test_database_table_selection_persistence_and_dictionary_filtering(tmp_path:
     assert restored[("customers", "customer_id")] == "Unique customer identifier"
 
 
-def test_sharepoint_browse_preview_and_selective_list_import(tmp_path: Path) -> None:
+def test_sharepoint_browse_preview_and_selective_list_import(tmp_path: Path, monkeypatch) -> None:
     _, db, store = _make_store_and_db(tmp_path)
+    monkeypatch.setenv("SHAREPOINT_SITE_ID", "https://contoso.sharepoint.com/sites/ops")
+    monkeypatch.setenv("MS_GRAPH_ACCESS_TOKEN", "tok-sp-test")
     mgr = CloudDriveManager()
-    mgr.configure(
-        "sharepoint",
-        {"site_id": "https://contoso.sharepoint.com/sites/ops", "access_token": "tok-sp-test"},
-    )
     st = {c["id"]: c for c in mgr.status()}
     assert st["sharepoint"]["configured"] is True
     assert "tok-sp-test" not in str(st)
@@ -459,13 +457,12 @@ def test_sharepoint_browse_preview_and_selective_list_import(tmp_path: Path) -> 
     assert q["data"] == [{"title": "Lagos Hub", "amount": 450}, {"title": "Abuja Hub", "amount": 300}]
 
 
-def test_runtime_database_connect_never_leaks_credentials() -> None:
-    from infra.connectors.sql_engines import build_sql_adapter_from_params
+def test_database_status_summary_never_leaks_dsn_or_host() -> None:
+    from infra.connectors.sql_engines import PostgresSQLAdapter
 
-    adapter = build_sql_adapter_from_params(
-        "postgresql",
-        {"host": "pg.internal", "port": "5432", "database": "ledger", "username": "ro", "password": "UltraSecretPassword!"},
-    )
+    adapter = PostgresSQLAdapter("postgresql://ro:UltraSecretPassword!@db.internal.example:5432/ledger", connector=MagicMock())
     summary = adapter.status_summary()
-    assert "UltraSecretPassword" not in json.dumps(summary)
-    assert summary["location_hint"] == "pg.internal:5432/ledger"
+    dumped = json.dumps(summary)
+    assert "UltraSecretPassword" not in dumped
+    assert "db.internal.example" not in dumped
+    assert "location_hint" not in summary

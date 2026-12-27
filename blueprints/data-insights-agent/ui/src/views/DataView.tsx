@@ -163,7 +163,7 @@ export const DataView: React.FC<DataViewProps> = ({
                         ? drive.last_synced_at
                           ? `Last synced ${drive.last_synced_at} (${drive.files_synced} item(s))`
                           : 'Connected — click Connect to browse tables & files'
-                        : 'Click Connect to authenticate, browse lists & files, and inspect structure'}
+                        : 'Managed in deployment settings — click Connect for setup & table browser'}
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
