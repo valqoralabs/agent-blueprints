@@ -31,6 +31,7 @@ class AgentConfig:
 @dataclass(frozen=True)
 class DataConfig:
     provider: str = "inbuilt"
+    engine: str = "sqlite"
     sqlite_path: str = "data/state.db"
     external_dsn_env: str = "VALQORA_CUSTOMER_DB_DSN"
     read_only_external: bool = True
@@ -145,15 +146,26 @@ def load_config(config_path: Optional[str] = None) -> RuntimeConfig:
         raise ValueError(f"Invalid agent.mode '{mode}'. Expected one of: {sorted(VALID_MODES)}")
 
     external_dsn_env = str(data_raw.get("external_dsn_env", "VALQORA_CUSTOMER_DB_DSN"))
+    external_dsn_val = (os.getenv(external_dsn_env) or "").strip()
+    explicit_engine = (os.getenv("VALQORA_DATA_ENGINE") or "").strip().lower()
+    has_bq = bool((os.getenv("BIGQUERY_PROJECT_ID") or "").strip())
+    has_sf = bool((os.getenv("SNOWFLAKE_ACCOUNT") or "").strip())
     explicit_provider = (os.getenv("VALQORA_DATA_PROVIDER") or "").strip().lower()
     if explicit_provider:
         data_provider = explicit_provider
-    elif (os.getenv(external_dsn_env) or "").strip():
+    elif external_dsn_val or (explicit_engine and explicit_engine != "sqlite") or has_bq or has_sf:
         data_provider = "external"
     else:
         data_provider = str(data_raw.get("provider", "inbuilt")).strip().lower()
     if data_provider not in VALID_PROVIDERS:
         raise ValueError(f"Invalid data.provider '{data_provider}'. Expected one of: {sorted(VALID_PROVIDERS)}")
+
+    if data_provider == "external":
+        from infra.connectors.sql_engines import detect_external_sql_engine
+
+        data_engine = detect_external_sql_engine(external_dsn_val, os.environ) or "postgresql"
+    else:
+        data_engine = "sqlite"
 
     memory_provider = (os.getenv("VALQORA_MEMORY_PROVIDER") or str(memory_raw.get("provider", "inbuilt"))).strip().lower()
     if memory_provider not in VALID_PROVIDERS:
@@ -172,6 +184,7 @@ def load_config(config_path: Optional[str] = None) -> RuntimeConfig:
     )
     data_cfg = DataConfig(
         provider=data_provider,
+        engine=data_engine,
         sqlite_path=str(os.getenv("VALQORA_SQLITE_DB") or data_raw.get("sqlite_path", "data/state.db")),
         external_dsn_env=str(data_raw.get("external_dsn_env", "VALQORA_CUSTOMER_DB_DSN")),
         read_only_external=_parse_bool(data_raw.get("read_only_external"), True),

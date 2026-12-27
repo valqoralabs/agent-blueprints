@@ -1,13 +1,18 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   askAgent,
+  fetchConnectors,
   fetchSources,
   fetchState,
+  syncConnectors,
   updateDictionaryEntry,
   uploadSource,
+  type ConnectorsResponse,
   type DictionaryEntry,
   type SourcesResponse,
 } from './lib/api';
+import { CloudConnectModal } from './components/CloudConnectModal';
+import { DatabaseConnectModal } from './components/DatabaseConnectModal';
 import { DataView } from './views/DataView';
 import { DictionaryView } from './views/DictionaryView';
 import { ThreadsView, type ThreadMessage } from './views/ThreadsView';
@@ -19,10 +24,14 @@ export const App: React.FC = () => {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [title, setTitle] = useState('Data Insights');
   const [sources, setSources] = useState<SourcesResponse | null>(null);
+  const [connectors, setConnectors] = useState<ConnectorsResponse | null>(null);
+  const [syncingProvider, setSyncingProvider] = useState<string | null>(null);
   const [threadId, setThreadId] = useState(() => `thr-${Date.now()}`);
   const [messages, setMessages] = useState<ThreadMessage[]>([]);
   const [busy, setBusy] = useState(false);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
+  const [dbModalOpen, setDbModalOpen] = useState(false);
+  const [cloudModalProvider, setCloudModalProvider] = useState<string | null>(null);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -34,10 +43,15 @@ export const App: React.FC = () => {
 
   const loadBootstrap = useCallback(async () => {
     try {
-      const [st, src] = await Promise.all([fetchState(), fetchSources()]);
+      const [st, src, conn] = await Promise.all([
+        fetchState(),
+        fetchSources(),
+        fetchConnectors().catch(() => null),
+      ]);
       const resolvedTitle = st.agent?.title || st.agent?.name;
       if (resolvedTitle) setTitle(resolvedTitle);
       setSources(src);
+      if (conn) setConnectors(conn);
     } catch {
       // Keep UI usable while backend starts
     }
@@ -127,6 +141,28 @@ export const App: React.FC = () => {
     );
   };
 
+  const handleSyncConnector = async (provider?: string) => {
+    const key = provider || 'all';
+    setSyncingProvider(key);
+    setUploadNotice(`Syncing ${provider || 'connected cloud drives'}…`);
+    try {
+      const res = await syncConnectors(provider);
+      setConnectors(res.connectors);
+      setSources({ status: 'OK', ...res.sources, dictionary: res.dictionary });
+      const total = (res.synced || []).reduce((acc, s) => acc + (s.files_synced || 0), 0);
+      const errs = (res.synced || []).filter((s) => s.status === 'error');
+      setUploadNotice(
+        errs.length > 0
+          ? `Sync finished with error: ${errs[0].error || 'failed'}`
+          : `Synced ${total} file(s).`,
+      );
+    } catch (err) {
+      setUploadNotice(`Sync failed: ${err instanceof Error ? err.message : 'error'}`);
+    } finally {
+      setSyncingProvider(null);
+    }
+  };
+
   const handleNewThread = () => {
     setThreadId(`thr-${Date.now()}`);
     setMessages([]);
@@ -208,8 +244,13 @@ export const App: React.FC = () => {
         {route === 'data' && (
           <DataView
             sources={sources}
+            connectors={connectors}
+            syncingProvider={syncingProvider}
             uploadNotice={uploadNotice}
             onAttachFile={(f) => void handleAttachFile(f)}
+            onSyncConnector={(provider) => void handleSyncConnector(provider)}
+            onOpenDatabaseConnect={() => setDbModalOpen(true)}
+            onOpenCloudConnect={(provider) => setCloudModalProvider(provider)}
           />
         )}
         {route === 'dictionary' && (
@@ -219,6 +260,32 @@ export const App: React.FC = () => {
           />
         )}
       </main>
+
+      <DatabaseConnectModal
+        open={dbModalOpen}
+        database={connectors?.database || null}
+        onClose={() => setDbModalOpen(false)}
+        onUpdated={({ connectors: c, sources: s, dictionary: d, notice }) => {
+          setConnectors(c);
+          setSources({ status: 'OK', ...s, dictionary: d });
+          setUploadNotice(notice);
+        }}
+      />
+
+      <CloudConnectModal
+        drive={
+          cloudModalProvider
+            ? (connectors?.cloud_drives || []).find((d) => d.id === cloudModalProvider) || null
+            : null
+        }
+        onClose={() => setCloudModalProvider(null)}
+        onOpenDictionary={() => setRoute('dictionary')}
+        onUpdated={({ connectors: c, sources: s, dictionary: d, notice }) => {
+          setConnectors(c);
+          setSources({ status: 'OK', ...s, dictionary: d });
+          setUploadNotice(notice);
+        }}
+      />
     </div>
   );
 };

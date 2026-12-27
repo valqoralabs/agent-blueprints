@@ -334,3 +334,76 @@ def test_sources_upload_xlsx_workbook(running_server) -> None:
     assert res["ingested"]["sheets_ingested"] == 1
     assert res["ingested"]["table_name"] == "src_branch_orders"
     assert res["ingested"]["row_count"] == 2
+
+
+def test_connectors_status_and_sync_endpoint(running_server) -> None:
+    base_url, token = running_server
+    status, conn = _http_json(f"{base_url}/api/connectors", token=token)
+    assert status == 200
+    assert conn["status"] == "ok"
+    assert "mssql" in conn["database"]["supported_engines"]
+    assert "snowflake" in conn["database"]["supported_engines"]
+    assert "bigquery" in conn["database"]["supported_engines"]
+    assert "parquet" in conn["upload_formats"]
+    drive_ids = {d["id"] for d in conn["cloud_drives"]}
+    assert drive_ids == {"sharepoint", "onedrive", "google_drive"}
+
+    status, synced = _http_json(
+        f"{base_url}/api/connectors/sync",
+        method="POST",
+        token=token,
+        body={},
+    )
+    assert status == 200
+    assert synced["status"] == "ok"
+    assert isinstance(synced["synced"], list)
+
+
+def test_connectors_database_tables_and_cloud_endpoints(running_server) -> None:
+    base_url, token = running_server
+
+    # GET /api/connectors/database/tables works cleanly (empty list on inbuilt sqlite)
+    status, tbls = _http_json(f"{base_url}/api/connectors/database/tables", token=token)
+    assert status == 200
+    assert tbls["status"] == "ok"
+    assert isinstance(tbls["tables"], list)
+
+    # PUT /api/connectors/database/tables/selection validates & saves table selection
+    status, saved = _http_json(
+        f"{base_url}/api/connectors/database/tables/selection",
+        method="PUT",
+        token=token,
+        body={"tables": ["records"]},
+    )
+    assert status == 200
+    assert saved["selected_tables"] == ["records"]
+
+    # Reset selection to all
+    status, reset = _http_json(
+        f"{base_url}/api/connectors/database/tables/selection",
+        method="PUT",
+        token=token,
+        body={"tables": None},
+    )
+    assert status == 200
+    assert reset["selected_tables"] is None
+
+    # POST /api/connectors/cloud/browse rejects unconfigured provider with 400
+    with pytest.raises(urllib.error.HTTPError) as uncfg:
+        _http_json(
+            f"{base_url}/api/connectors/cloud/browse",
+            method="POST",
+            token=token,
+            body={"provider": "sharepoint"},
+        )
+    assert uncfg.value.code == 400
+
+    # POST /api/connectors/cloud/preview rejects unconfigured provider with 400
+    with pytest.raises(urllib.error.HTTPError) as uncfg_pv:
+        _http_json(
+            f"{base_url}/api/connectors/cloud/preview",
+            method="POST",
+            token=token,
+            body={"provider": "sharepoint", "item_id": "doc-1", "kind": "document", "name": "Policy.pdf"},
+        )
+    assert uncfg_pv.value.code == 400

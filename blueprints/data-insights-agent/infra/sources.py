@@ -186,8 +186,46 @@ def _normalize_pdf_layout_text(raw: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(cleaned_lines)).strip()
 
 
+def _ocr_pdf_page(raw_bytes: bytes, page_idx_zero: int) -> str:
+    """Render one scanned PDF page to PNG via pypdfium2 and run local Tesseract OCR."""
+    try:
+        import pypdfium2 as pdfium  # type: ignore
+        import pytesseract  # type: ignore
+    except ImportError:
+        return ""
+    pdf = pdfium.PdfDocument(raw_bytes)
+    try:
+        page = pdf[page_idx_zero]
+        bitmap = page.render(scale=2.0)
+        pil_img = bitmap.to_pil()
+        return (pytesseract.image_to_string(pil_img) or "").strip()
+    finally:
+        pdf.close()
+
+
+def _extract_image_ocr(raw_bytes: bytes) -> List[Tuple[str, str]]:
+    """Run local Tesseract OCR on an uploaded image file (.png/.jpg/.tiff/.webp)."""
+    try:
+        import pytesseract  # type: ignore
+        from PIL import Image  # type: ignore
+    except ImportError as exc:
+        raise ValueError("Image OCR requires 'pytesseract' and 'Pillow' (install from requirements.txt).") from exc
+    img = Image.open(io.BytesIO(raw_bytes))
+    try:
+        txt = (pytesseract.image_to_string(img) or "").strip()
+    except Exception as exc:
+        raise ValueError(f"Tesseract OCR failed: {exc}") from exc
+    if not txt:
+        raise ValueError("No readable text detected in uploaded image.")
+    chunks: List[Tuple[str, str]] = []
+    for idx, part in enumerate(_split_text(txt, CHUNK_TARGET_CHARS), start=1):
+        label = "Image (OCR)" if idx == 1 else f"Image (OCR part {idx})"
+        chunks.append((label, part))
+    return chunks
+
+
 def _extract_pdf_text(raw_bytes: bytes) -> List[Tuple[str, str]]:
-    """Extract page-labeled text chunks from a PDF via pure-Python `pypdf` layout mode."""
+    """Extract page-labeled text chunks from a PDF via `pypdf` layout mode with Tesseract OCR fallback."""
     try:
         from pypdf import PdfReader  # type: ignore
     except ImportError as exc:
@@ -200,13 +238,25 @@ def _extract_pdf_text(raw_bytes: bytes) -> List[Tuple[str, str]]:
         except TypeError:
             raw_txt = page.extract_text() or ""
         txt = _normalize_pdf_layout_text(raw_txt)
+        used_ocr = False
+        if len(txt) < 20:
+            try:
+                ocr_txt = _ocr_pdf_page(raw_bytes, page_idx - 1)
+            except Exception:
+                ocr_txt = ""
+            if ocr_txt:
+                txt = _normalize_pdf_layout_text(ocr_txt)
+                used_ocr = True
         if not txt:
             continue
         for sub_idx, part in enumerate(_split_text(txt, CHUNK_TARGET_CHARS), start=1):
-            label = f"Page {page_idx}" if sub_idx == 1 else f"Page {page_idx} (part {sub_idx})"
+            if used_ocr:
+                label = f"Page {page_idx} (OCR)" if sub_idx == 1 else f"Page {page_idx} (OCR part {sub_idx})"
+            else:
+                label = f"Page {page_idx}" if sub_idx == 1 else f"Page {page_idx} (part {sub_idx})"
             chunks.append((label, part))
     if not chunks:
-        raise ValueError("No extractable text found in PDF document (scanned/image-only PDFs require OCR before upload).")
+        raise ValueError("No extractable text found in PDF document (scanned/image-only PDFs require Tesseract OCR).")
     return chunks
 
 
@@ -338,6 +388,12 @@ class SourcesStore:
                         content TEXT NOT NULL,
                         FOREIGN KEY (doc_id) REFERENCES valqora_documents(doc_id) ON DELETE CASCADE
                     );
+
+                    CREATE TABLE IF NOT EXISTS valqora_connector_settings (
+                        key TEXT PRIMARY KEY,
+                        value_json TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
                     """
                 )
                 try:
@@ -447,6 +503,59 @@ class SourcesStore:
                 ]
                 merged.append({**tbl_entry, "columns": cols})
             return merged
+        native_profile = None
+        if hasattr(self.db, "profile_external_tables"):
+            try:
+                native_profile = self.db.profile_external_tables()
+            except Exception:
+                native_profile = None
+        if native_profile is not None:
+            out_native: List[Dict[str, Any]] = []
+            for tbl_entry in native_profile:
+                tname = str(tbl_entry.get("table_name") or "").strip()
+                if not IDENTIFIER_RE.match(tname) or not self._is_user_table(tname):
+                    continue
+                col_list: List[Dict[str, Any]] = []
+                for c in (tbl_entry.get("columns") or []):
+                    cname = str(c.get("column_name") or "").strip()
+                    if not IDENTIFIER_RE.match(cname):
+                        continue
+                    ctype = str(c.get("inferred_type") or "TEXT").upper()
+                    samples = list(c.get("sample_values") or [])[:3]
+                    desc, aliases = existing.get((tname, cname), ("", ""))
+                    conn.execute(
+                        """
+                        INSERT INTO valqora_data_dictionary
+                          (table_name, column_name, inferred_type, description, aliases, sample_values_json, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(table_name, column_name) DO UPDATE SET
+                          inferred_type = excluded.inferred_type,
+                          sample_values_json = excluded.sample_values_json,
+                          updated_at = excluded.updated_at
+                        """,
+                        (tname, cname, ctype, desc, aliases, json.dumps(samples), ts),
+                    )
+                    col_list.append(
+                        {
+                            "column_name": cname,
+                            "inferred_type": ctype,
+                            "description": desc,
+                            "aliases": aliases,
+                            "sample_values": samples,
+                        }
+                    )
+                out_native.append(
+                    {
+                        "table_name": tname,
+                        "row_count": int(tbl_entry.get("row_count") or 0),
+                        "column_count": len(col_list),
+                        "columns": col_list,
+                        "origin": str(tbl_entry.get("origin") or "external_sql"),
+                    }
+                )
+            self._ext_profile_cache = out_native
+            self._ext_profile_cache_ts = time.monotonic()
+            return out_native
         try:
             tables_res = self.db.query_external_metadata(
                 """
@@ -560,8 +669,92 @@ class SourcesStore:
         self._ext_profile_cache_ts = time.monotonic()
         return out
 
+    def invalidate_external_cache(self) -> None:
+        """Clear cached external schema profiling results."""
+        with self._lock:
+            self._ext_profile_cache = None
+            self._ext_profile_cache_ts = 0.0
+
+    def get_selected_external_tables(self) -> Optional[List[str]]:
+        """Return explicitly selected external table names, or None when all discovered tables are enabled."""
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT value_json FROM valqora_connector_settings WHERE key = 'external_selected_tables'"
+            ).fetchone()
+        if not row:
+            return None
+        try:
+            data = json.loads(row["value_json"])
+        except Exception:
+            return None
+        if not isinstance(data, list):
+            return None
+        return [str(t) for t in data if isinstance(t, str) and IDENTIFIER_RE.match(t)]
+
+    def set_selected_external_tables(self, tables: Optional[List[str]]) -> Optional[List[str]]:
+        """Persist explicitly selected external tables (None resets to all tables)."""
+        ts = _utc_iso()
+        with self._lock, self._connect() as conn:
+            if tables is None:
+                conn.execute("DELETE FROM valqora_connector_settings WHERE key = 'external_selected_tables'")
+                conn.commit()
+                cleaned: Optional[List[str]] = None
+            else:
+                cleaned = []
+                seen = set()
+                for t in tables:
+                    name = str(t or "").strip()
+                    if not name:
+                        continue
+                    if not IDENTIFIER_RE.match(name):
+                        raise ValueError(f"Invalid table identifier '{name}'.")
+                    if name not in seen:
+                        seen.add(name)
+                        cleaned.append(name)
+                conn.execute(
+                    """
+                    INSERT INTO valqora_connector_settings (key, value_json, updated_at)
+                    VALUES ('external_selected_tables', ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET
+                      value_json = excluded.value_json,
+                      updated_at = excluded.updated_at
+                    """,
+                    (json.dumps(cleaned), ts),
+                )
+                conn.commit()
+        return cleaned
+
+    def cached_external_table_counts(self) -> Dict[str, Optional[int]]:
+        """Return (available, selected) external table counts without triggering a network round-trip."""
+        selected = self.get_selected_external_tables()
+        avail = len(self._ext_profile_cache) if self._ext_profile_cache is not None else None
+        sel_count = len(selected) if selected is not None else avail
+        return {"available_tables_count": avail, "selected_tables_count": sel_count}
+
+    def browse_external_tables(self, *, force: bool = False) -> List[Dict[str, Any]]:
+        """Return ALL discovered external tables with `selected` status flags (ignoring selection filter)."""
+        if self.db is None or not getattr(self.db, "has_external_connector", lambda: False)():
+            return []
+        with self._lock, self._connect() as conn:
+            ts = _utc_iso()
+            existing = {
+                (r["table_name"], r["column_name"]): (r["description"], r["aliases"])
+                for r in conn.execute("SELECT table_name, column_name, description, aliases FROM valqora_data_dictionary").fetchall()
+            }
+            all_ext = self._profile_external_tables(conn, existing, ts, force=force)
+            conn.commit()
+        selected = self.get_selected_external_tables()
+        selected_set = set(selected) if selected is not None else None
+        return [
+            {
+                **t,
+                "selected": True if selected_set is None else (t["table_name"] in selected_set),
+            }
+            for t in all_ext
+        ]
+
     def profile_tables(self) -> List[Dict[str, Any]]:
-        """Inspect all active structured tables (external Postgres + local SQLite) and refresh Data Dictionary."""
+        """Inspect all active structured tables (external SQL filtered by selection + local SQLite) and refresh Data Dictionary."""
         with self._lock, self._connect() as conn:
             table_names = self._list_table_names(conn)
             ts = _utc_iso()
@@ -570,9 +763,15 @@ class SourcesStore:
                 for r in conn.execute("SELECT table_name, column_name, description, aliases FROM valqora_data_dictionary").fetchall()
             }
             has_ext = self.db is not None and getattr(self.db, "has_external_connector", lambda: False)()
-            ext_out = self._profile_external_tables(conn, existing, ts)
-            ext_names = {t["table_name"] for t in ext_out}
-            if ext_out:
+            ext_all = self._profile_external_tables(conn, existing, ts)
+            selected = self.get_selected_external_tables()
+            ext_out = (
+                [t for t in ext_all if t["table_name"] in set(selected)]
+                if selected is not None
+                else list(ext_all)
+            )
+            ext_names = {t["table_name"] for t in ext_all}
+            if ext_all:
                 for stale_tbl in ("records", "trend_metrics"):
                     if stale_tbl not in ext_names:
                         conn.execute(
@@ -632,8 +831,9 @@ class SourcesStore:
             return out
 
     def get_data_dictionary(self, table_name: str = "") -> List[Dict[str, Any]]:
-        """Return merged auto-profiled + analyst-edited Data Dictionary entries."""
-        self.profile_tables()
+        """Return merged auto-profiled + analyst-edited Data Dictionary entries for active tables."""
+        active_tables = self.profile_tables()
+        active_names = {str(t["table_name"]) for t in active_tables}
         tfilter = table_name.strip()
         with self._lock, self._connect() as conn:
             if tfilter:
@@ -654,6 +854,7 @@ class SourcesStore:
                     ORDER BY table_name, column_name
                     """
                 ).fetchall()
+        selected = self.get_selected_external_tables()
         return [
             {
                 "table_name": r["table_name"],
@@ -665,6 +866,7 @@ class SourcesStore:
                 "updated_at": r["updated_at"],
             }
             for r in rows
+            if selected is None or r["table_name"] in active_names
         ]
 
     def update_dictionary_entry(
@@ -713,7 +915,229 @@ class SourcesStore:
                 "updated_at": ts,
             }
 
-    def ingest_csv(self, filename: str, raw_bytes: bytes, *, table_name: str = "", description: str = "") -> Dict[str, Any]:
+    def inspect_tabular_bytes(self, filename: str, raw_bytes: bytes) -> Dict[str, Any]:
+        """Inspect columns, inferred types, and sample values for CSV/XLSX/Parquet without writing to SQLite."""
+        if not raw_bytes:
+            raise ValueError("File is empty.")
+        safe_name = Path(filename or "dataset.csv").name
+        ext = Path(safe_name).suffix.lower()
+        stem = _sanitize_identifier(Path(safe_name).stem, fallback="dataset")
+        suggested_tbl = stem if stem.startswith("src_") else f"src_{stem[:44].rstrip('_')}"
+
+        def _build_cols(headers: List[str], rows: List[List[str]]) -> List[Dict[str, Any]]:
+            cols: List[Dict[str, Any]] = []
+            for idx, cname in enumerate(headers):
+                col_vals = [r[idx] if idx < len(r) else "" for r in rows]
+                samples: List[str] = []
+                for v in col_vals:
+                    sv = str(v).strip()
+                    if sv and sv not in samples:
+                        samples.append(sv[:64])
+                    if len(samples) >= 3:
+                        break
+                cols.append(
+                    {
+                        "column_name": cname,
+                        "inferred_type": _infer_sqlite_type(col_vals),
+                        "sample_values": samples,
+                    }
+                )
+            return cols
+
+        if ext == ".csv":
+            text = raw_bytes.decode("utf-8-sig", errors="replace")
+            rows = list(csv.reader(io.StringIO(text)))
+            if len(rows) < 1:
+                raise ValueError("CSV file has no header row.")
+            headers = _dedupe_columns(rows[0])
+            data_rows = rows[1:26]
+            return {
+                "filename": safe_name,
+                "format": "csv",
+                "suggested_table_name": suggested_tbl,
+                "row_count_estimate": max(0, len(rows) - 1),
+                "columns": _build_cols(headers, data_rows),
+            }
+
+        if ext == ".xlsx":
+            try:
+                from openpyxl import load_workbook  # type: ignore
+            except ImportError as exc:
+                raise ValueError("Excel (.xlsx) inspection requires 'openpyxl'.") from exc
+            wb = load_workbook(io.BytesIO(raw_bytes), read_only=True, data_only=True)
+            try:
+                sheets_out: List[Dict[str, Any]] = []
+                for sname in wb.sheetnames:
+                    ws = wb[sname]
+                    srows: List[List[str]] = []
+                    total_rows = 0
+                    for row in ws.iter_rows(values_only=True):
+                        str_row = ["" if c is None else str(c) for c in row]
+                        if any(v.strip() for v in str_row):
+                            total_rows += 1
+                            if len(srows) < 26:
+                                srows.append(str_row)
+                    if len(srows) >= 1:
+                        headers = _dedupe_columns(srows[0])
+                        sheets_out.append(
+                            {
+                                "name": sname,
+                                "row_count_estimate": max(0, total_rows - 1),
+                                "columns": _build_cols(headers, srows[1:26]),
+                            }
+                        )
+            finally:
+                wb.close()
+            primary = sheets_out[0] if sheets_out else {"row_count_estimate": 0, "columns": []}
+            return {
+                "filename": safe_name,
+                "format": "xlsx",
+                "suggested_table_name": suggested_tbl,
+                "row_count_estimate": primary["row_count_estimate"],
+                "columns": primary["columns"],
+                "sheets_or_tables": sheets_out,
+            }
+
+        if ext == ".parquet":
+            try:
+                import duckdb  # type: ignore
+            except ImportError as exc:
+                raise ValueError("Parquet inspection requires 'duckdb'.") from exc
+            import tempfile
+
+            tmp_path: Optional[Path] = None
+            try:
+                with tempfile.NamedTemporaryFile(suffix=".parquet", delete=False) as tmp:
+                    tmp.write(raw_bytes)
+                    tmp_path = Path(tmp.name)
+                dconn = duckdb.connect(":memory:")
+                try:
+                    cur = dconn.execute("SELECT * FROM read_parquet(?) LIMIT 25", [str(tmp_path)])
+                    raw_cols = [d[0] for d in (cur.description or [])]
+                    raw_rows = cur.fetchall()
+                    cnt_row = dconn.execute("SELECT COUNT(*) FROM read_parquet(?)", [str(tmp_path)]).fetchone()
+                    est = int(cnt_row[0]) if cnt_row else len(raw_rows)
+                finally:
+                    dconn.close()
+            finally:
+                if tmp_path is not None:
+                    tmp_path.unlink(missing_ok=True)
+            headers = _dedupe_columns(raw_cols)
+            str_rows = [["" if v is None else str(v) for v in r] for r in raw_rows]
+            return {
+                "filename": safe_name,
+                "format": "parquet",
+                "suggested_table_name": suggested_tbl,
+                "row_count_estimate": est,
+                "columns": _build_cols(headers, str_rows),
+            }
+
+        raise ValueError(f"Unsupported tabular format '{ext}'.")
+
+    def ingest_records(
+        self,
+        name: str,
+        rows: List[Dict[str, Any]],
+        *,
+        selected_columns: Optional[List[str]] = None,
+        column_types: Optional[Dict[str, str]] = None,
+        table_name: str = "",
+        origin_prefix: str = "src_",
+        description: str = "",
+    ) -> Dict[str, Any]:
+        """Create a sanitized `src_<slug>` SQLite table from structured dict records (e.g. SharePoint Lists)."""
+        if not rows:
+            raise ValueError("No records available to import.")
+        all_keys: List[str] = []
+        seen_keys = set()
+        for r in rows[:200]:
+            if not isinstance(r, dict):
+                continue
+            for k in r.keys():
+                ks = str(k).strip()
+                if ks and ks not in seen_keys:
+                    seen_keys.add(ks)
+                    all_keys.append(ks)
+        if not all_keys:
+            raise ValueError("Records contain no columns.")
+
+        raw_headers = _dedupe_columns(all_keys)
+        key_to_col = dict(zip(all_keys, raw_headers))
+        col_to_key = {v: k for k, v in key_to_col.items()}
+
+        if selected_columns is not None:
+            sel_set = {str(c).strip() for c in selected_columns if str(c).strip()}
+            headers = [c for c in raw_headers if c in sel_set or col_to_key[c] in sel_set]
+            if not headers:
+                raise ValueError("At least one column must be selected for import.")
+        else:
+            headers = raw_headers
+
+        allowed_types = {"TEXT", "INTEGER", "REAL"}
+        override_types = {str(k).strip(): str(v).strip().upper() for k, v in (column_types or {}).items()}
+        str_rows = [
+            [
+                "" if r.get(col_to_key[c]) is None else (
+                    json.dumps(r.get(col_to_key[c]))
+                    if isinstance(r.get(col_to_key[c]), (dict, list))
+                    else str(r.get(col_to_key[c]))
+                )
+                for c in headers
+            ]
+            for r in rows[:MAX_CSV_ROWS]
+            if isinstance(r, dict)
+        ]
+        col_types: List[str] = []
+        for idx, c in enumerate(headers):
+            ov = override_types.get(c) or override_types.get(col_to_key[c])
+            if ov in allowed_types:
+                col_types.append(ov)
+            else:
+                col_types.append(_infer_sqlite_type([r[idx] for r in str_rows if idx < len(r)]))
+
+        prefix = origin_prefix if origin_prefix.startswith("src_") else "src_"
+        base_slug = _sanitize_identifier(table_name or name, fallback="dataset")
+        tbl = base_slug if base_slug.startswith("src_") else f"{prefix}{base_slug[:44].rstrip('_')}"
+        if not IDENTIFIER_RE.match(tbl):
+            raise ValueError(f"Could not derive valid table name from '{table_name or name}'.")
+
+        col_defs = ", ".join(f'"{col}" {ctype}' for col, ctype in zip(headers, col_types))
+        placeholders = ", ".join("?" for _ in headers)
+        quoted_cols = ", ".join(f'"{col}"' for col in headers)
+        coerced_batch = [
+            tuple(_coerce_value(r[i] if i < len(r) else "", col_types[i]) for i in range(len(headers)))
+            for r in str_rows
+        ]
+        with self._lock, self._connect() as conn:
+            conn.execute(f'DROP TABLE IF EXISTS "{tbl}"')
+            conn.execute(f'CREATE TABLE "{tbl}" ({col_defs})')
+            if coerced_batch:
+                conn.executemany(
+                    f'INSERT INTO "{tbl}" ({quoted_cols}) VALUES ({placeholders})',
+                    coerced_batch,
+                )
+            conn.commit()
+        self.profile_tables()
+        if description.strip() and headers:
+            self.update_dictionary_entry(tbl, headers[0], description.strip())
+        return {
+            "kind": "table",
+            "table_name": tbl,
+            "filename": name,
+            "row_count": len(coerced_batch),
+            "columns": [{"column_name": c, "inferred_type": t} for c, t in zip(headers, col_types)],
+        }
+
+    def ingest_csv(
+        self,
+        filename: str,
+        raw_bytes: bytes,
+        *,
+        table_name: str = "",
+        description: str = "",
+        selected_columns: Optional[List[str]] = None,
+        column_types: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
         """Validate and load a CSV file into a sanitized `src_<slug>` SQLite table and profile it."""
         if not raw_bytes:
             raise ValueError("Uploaded CSV file is empty.")
@@ -724,8 +1148,17 @@ class SourcesStore:
         rows = list(reader)
         if len(rows) < 2:
             raise ValueError("CSV file must include a header row and at least one data row.")
-        headers = _dedupe_columns(rows[0])
-        data_rows = rows[1 : MAX_CSV_ROWS + 1]
+        all_headers = _dedupe_columns(rows[0])
+        if selected_columns is not None:
+            sel_set = {str(c).strip() for c in selected_columns if str(c).strip()}
+            keep_indices = [i for i, h in enumerate(all_headers) if h in sel_set]
+            if not keep_indices:
+                raise ValueError("At least one column must be selected for import.")
+            headers = [all_headers[i] for i in keep_indices]
+            data_rows = [[r[i] if i < len(r) else "" for i in keep_indices] for r in rows[1 : MAX_CSV_ROWS + 1]]
+        else:
+            headers = all_headers
+            data_rows = rows[1 : MAX_CSV_ROWS + 1]
 
         stem = Path(filename or "dataset.csv").stem
         base_slug = _sanitize_identifier(table_name or stem, fallback="dataset")
@@ -733,8 +1166,12 @@ class SourcesStore:
         if not IDENTIFIER_RE.match(tbl):
             raise ValueError(f"Could not derive valid table name from '{filename}'.")
 
+        allowed_types = {"TEXT", "INTEGER", "REAL"}
+        ov_types = {str(k).strip(): str(v).strip().upper() for k, v in (column_types or {}).items()}
         col_types = [
-            _infer_sqlite_type([r[i] for r in data_rows if i < len(r)])
+            ov_types[headers[i]]
+            if ov_types.get(headers[i]) in allowed_types
+            else _infer_sqlite_type([r[i] for r in data_rows if i < len(r)])
             for i in range(len(headers))
         ]
         col_defs = ", ".join(f'"{col}" {ctype}' for col, ctype in zip(headers, col_types))
@@ -869,8 +1306,105 @@ class SourcesStore:
             "row_count": ingested_tables[0]["row_count"],
         }
 
+    def ingest_parquet(
+        self,
+        filename: str,
+        raw_bytes: bytes,
+        *,
+        table_name: str = "",
+        description: str = "",
+        selected_columns: Optional[List[str]] = None,
+        column_types: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Validate and load a `.parquet` file via DuckDB into a sanitized `src_<slug>` SQLite table."""
+        if not raw_bytes:
+            raise ValueError("Uploaded Parquet file is empty.")
+        if len(raw_bytes) > MAX_UPLOAD_BYTES:
+            raise ValueError(f"Parquet file exceeds maximum size ({MAX_UPLOAD_BYTES} bytes).")
+        try:
+            import duckdb  # type: ignore
+        except ImportError as exc:
+            raise ValueError("Parquet ingestion requires 'duckdb' (install from requirements.txt).") from exc
+        import tempfile
+
+        stem = Path(filename or "dataset.parquet").stem
+        base_slug = _sanitize_identifier(table_name or stem, fallback="dataset")
+        tbl = base_slug if base_slug.startswith("src_") else f"src_{base_slug[:44].rstrip('_')}"
+        if not IDENTIFIER_RE.match(tbl):
+            raise ValueError(f"Could not derive valid table name from '{filename}'.")
+
+        tmp_path: Optional[Path] = None
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".parquet", delete=False) as tmp:
+                tmp.write(raw_bytes)
+                tmp_path = Path(tmp.name)
+            dconn = duckdb.connect(":memory:")
+            try:
+                cur = dconn.execute(
+                    "SELECT * FROM read_parquet(?) LIMIT ?",
+                    [str(tmp_path), MAX_CSV_ROWS],
+                )
+                raw_cols = [desc[0] for desc in (cur.description or [])]
+                raw_rows = cur.fetchall()
+            finally:
+                dconn.close()
+        finally:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except Exception:
+                    pass
+
+        if not raw_cols:
+            raise ValueError("Parquet file contains no columns.")
+        all_headers = _dedupe_columns(raw_cols)
+        if selected_columns is not None:
+            sel_set = {str(c).strip() for c in selected_columns if str(c).strip()}
+            keep_indices = [i for i, h in enumerate(all_headers) if h in sel_set]
+            if not keep_indices:
+                raise ValueError("At least one column must be selected for import.")
+            headers = [all_headers[i] for i in keep_indices]
+            str_rows = [["" if row[i] is None else str(row[i]) for i in keep_indices] for row in raw_rows]
+        else:
+            headers = all_headers
+            str_rows = [["" if v is None else str(v) for v in row] for row in raw_rows]
+        allowed_types = {"TEXT", "INTEGER", "REAL"}
+        ov_types = {str(k).strip(): str(v).strip().upper() for k, v in (column_types or {}).items()}
+        col_types = [
+            ov_types[headers[i]]
+            if ov_types.get(headers[i]) in allowed_types
+            else _infer_sqlite_type([r[i] for r in str_rows if i < len(r)])
+            for i in range(len(headers))
+        ]
+        col_defs = ", ".join(f'"{col}" {ctype}' for col, ctype in zip(headers, col_types))
+        placeholders = ", ".join("?" for _ in headers)
+        quoted_cols = ", ".join(f'"{col}"' for col in headers)
+        coerced_batch = [
+            tuple(_coerce_value(r[i] if i < len(r) else "", col_types[i]) for i in range(len(headers)))
+            for r in str_rows
+        ]
+        with self._lock, self._connect() as conn:
+            conn.execute(f'DROP TABLE IF EXISTS "{tbl}"')
+            conn.execute(f'CREATE TABLE "{tbl}" ({col_defs})')
+            if coerced_batch:
+                conn.executemany(
+                    f'INSERT INTO "{tbl}" ({quoted_cols}) VALUES ({placeholders})',
+                    coerced_batch,
+                )
+            conn.commit()
+        self.profile_tables()
+        if description.strip() and headers:
+            self.update_dictionary_entry(tbl, headers[0], description.strip())
+        return {
+            "kind": "table",
+            "table_name": tbl,
+            "filename": Path(filename).name,
+            "row_count": len(coerced_batch),
+            "columns": [{"column_name": c, "inferred_type": t} for c, t in zip(headers, col_types)],
+        }
+
     def ingest_document(self, filename: str, raw_bytes: bytes, *, category: str = "general") -> Dict[str, Any]:
-        """Extract text from `.txt`/`.md`/`.docx`/`.pdf` and index citation chunks."""
+        """Extract text from `.txt`/`.md`/`.docx`/`.pdf` (with OCR) or image files and index citation chunks."""
         if not raw_bytes:
             raise ValueError("Uploaded document is empty.")
         if len(raw_bytes) > MAX_UPLOAD_BYTES:
@@ -888,8 +1422,13 @@ class SourcesStore:
         elif ext == ".pdf":
             mime = "application/pdf"
             chunks = _extract_pdf_text(raw_bytes)
+        elif ext in (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp"):
+            mime = f"image/{ext.lstrip('.').replace('jpg', 'jpeg')}"
+            chunks = _extract_image_ocr(raw_bytes)
         else:
-            raise ValueError(f"Unsupported document format '{ext}'. Use .csv, .xlsx, .md, .txt, .docx, or .pdf.")
+            raise ValueError(
+                f"Unsupported document format '{ext}'. Use .csv, .xlsx, .parquet, .md, .txt, .docx, .pdf, .png, .jpg, or .tiff."
+            )
 
         if not chunks:
             raise ValueError("Document contains no indexable text.")

@@ -123,15 +123,15 @@ class DatabaseAdapter:
         self.max_rows = self.config.data.max_rows
         self._lock = threading.RLock()
         self._connector: Optional[DBConnector] = None
+        self._sql_adapter: Optional[Any] = None
         self._initialized = False
 
         if self.provider == "external":
-            dsn = (os.getenv(self.config.data.external_dsn_env) or "").strip()
-            if not dsn:
-                raise ValueError(
-                    f"data.provider='external' requires environment variable '{self.config.data.external_dsn_env}'."
-                )
-            self._connector = DBConnector(dsn=dsn, lazy_connect=True, max_rows_default=self.max_rows)
+            from infra.connectors.sql_engines import PostgresSQLAdapter, build_external_sql_adapter
+
+            self._sql_adapter = build_external_sql_adapter(self.config)
+            if isinstance(self._sql_adapter, PostgresSQLAdapter):
+                self._connector = self._sql_adapter._connector
 
         self._ensure_sqlite_schema()
 
@@ -248,8 +248,38 @@ class DatabaseAdapter:
             self._initialized = True
 
     def has_external_connector(self) -> bool:
-        """Return True when backed by a live external read-only DBConnector."""
-        return self.provider == "external" and self._connector is not None
+        """Return True when backed by a live external read-only SQL adapter or DBConnector."""
+        return self.provider == "external" and (self._connector is not None or self._sql_adapter is not None)
+
+    def set_external_adapter(self, adapter: Any, *, engine: Optional[str] = None) -> Dict[str, Any]:
+        """Swap the active external read-only SQL adapter at runtime (thread-safe)."""
+        from dataclasses import replace
+        from infra.connectors.sql_engines import PostgresSQLAdapter
+
+        eff_engine = str(engine or getattr(adapter, "engine", "postgresql"))
+        with self._lock:
+            self.provider = "external"
+            self._sql_adapter = adapter
+            self._connector = getattr(adapter, "_connector", None) if isinstance(adapter, PostgresSQLAdapter) else None
+            self.config = replace(
+                self.config,
+                data=replace(self.config.data, provider="external", engine=eff_engine),
+            )
+        return self.status_summary()
+
+    def sql_engine(self) -> str:
+        """Return active SQL engine identifier (`sqlite`, `postgresql`, `mssql`, `mysql`, `snowflake`, `bigquery`)."""
+        if self._sql_adapter is not None:
+            return str(getattr(self._sql_adapter, "engine", self.config.data.engine))
+        if self.provider == "external":
+            return str(self.config.data.engine or "postgresql")
+        return "sqlite"
+
+    def profile_external_tables(self) -> Optional[List[Dict[str, Any]]]:
+        """Use the active external SQL adapter's native profiler for non-Postgres engines."""
+        if self._sql_adapter is None or self.sql_engine() == "postgresql":
+            return None
+        return self._sql_adapter.profile_tables()
 
     def query_external_metadata(
         self,
@@ -257,12 +287,14 @@ class DatabaseAdapter:
         params: Optional[Union[Sequence[Any], Dict[str, Any]]] = None,
         max_rows: int = 500,
     ) -> Dict[str, Any]:
-        """Run a read-only metadata query strictly against the external DBConnector."""
-        if not self.has_external_connector() or self._connector is None:
+        """Run a read-only metadata query strictly against the external connector/adapter."""
+        if not self.has_external_connector():
             return {"status": "SKIPPED", "data": [], "rows_returned": 0}
         validate_read_only_sql(query)
         limit = max(1, min(int(max_rows or 500), 500))
-        return self._connector.execute_safe_query(query, params=params, max_rows=limit)
+        if self._connector is not None:
+            return self._connector.execute_safe_query(query, params=params, max_rows=limit)
+        return self._sql_adapter.execute_safe_query(query, params=params, max_rows=limit)
 
     def execute_local_safe_query(
         self,
@@ -298,12 +330,14 @@ class DatabaseAdapter:
         validate_read_only_sql(query)
         limit = max(1, min(max_rows or self.max_rows, 500))
 
-        if self.provider == "external" and self._connector is not None:
-            # Uploaded CSV/XLSX tables live locally as `src_*` in SQLite WAL even when
-            # primary domain tables reside in an external Postgres database.
+        if self.provider == "external" and (self._connector is not None or self._sql_adapter is not None):
+            # Uploaded CSV/XLSX/Parquet tables live locally as `src_*` in SQLite WAL even when
+            # primary domain tables reside in an external SQL database or warehouse.
             if re.search(r"\bsrc_[a-z0-9_]+\b", query, re.IGNORECASE):
                 return self.execute_local_safe_query(query, params=params, max_rows=limit)
-            return self._connector.execute_safe_query(query, params=params, max_rows=limit)
+            if self._connector is not None:
+                return self._connector.execute_safe_query(query, params=params, max_rows=limit)
+            return self._sql_adapter.execute_safe_query(query, params=params, max_rows=limit)
 
         return self.execute_local_safe_query(query, params=params, max_rows=limit)
 
@@ -476,20 +510,28 @@ class DatabaseAdapter:
         return self.get_sync_state()
 
     def status_summary(self) -> Dict[str, Any]:
+        from infra.connectors.sql_engines import SUPPORTED_SQL_ENGINES
+
         if self.provider == "external":
+            if self._sql_adapter is not None:
+                return self._sql_adapter.status_summary(dsn_env=self.config.data.external_dsn_env)
             return {
                 "provider": "external",
+                "engine": self.sql_engine(),
                 "backend": "PostgreSQL (valqora.connectors.DBConnector)",
                 "dsn_env": self.config.data.external_dsn_env,
                 "read_only": self.config.data.read_only_external,
                 "location": self.config.data.external_dsn_env,
+                "supported_engines": list(SUPPORTED_SQL_ENGINES),
             }
         return {
             "provider": "inbuilt",
+            "engine": "sqlite",
             "backend": "SQLite WAL",
             "dsn_env": None,
             "read_only": False,
             "location": str(self.config.data.sqlite_path),
+            "supported_engines": list(SUPPORTED_SQL_ENGINES),
         }
 
 

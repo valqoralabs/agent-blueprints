@@ -167,3 +167,171 @@ export async function updateDictionaryEntry(payload: {
   });
   return readJson(res);
 }
+
+export interface CloudDriveStatus {
+  id: string;
+  label: string;
+  configured: boolean;
+  last_synced_at: string;
+  files_synced: number;
+  last_error: string;
+}
+
+export interface DatabaseStatus {
+  provider: string;
+  engine?: string;
+  backend: string;
+  read_only: boolean;
+  available_tables_count?: number | null;
+  selected_tables_count?: number | null;
+  supported_engines?: string[];
+}
+
+export interface ConnectorsResponse {
+  status: string;
+  database: DatabaseStatus;
+  cloud_drives: CloudDriveStatus[];
+  upload_formats: string[];
+}
+
+export interface ColumnPreview {
+  column_name: string;
+  inferred_type: string;
+  sample_values: string[];
+}
+
+export interface ExternalTableInfo {
+  table_name: string;
+  row_count: number;
+  column_count: number;
+  origin: string;
+  selected: boolean;
+  columns: ColumnPreview[];
+}
+
+export interface CloudBrowseItem {
+  id: string;
+  name: string;
+  display_name: string;
+  description?: string;
+  kind: 'sharepoint_list' | 'table_file' | 'document';
+  format: string;
+  mime_type?: string;
+  size: number;
+}
+
+export interface CloudItemStructurePreview {
+  item_id: string;
+  name: string;
+  kind: 'sharepoint_list' | 'table_file' | 'document';
+  format?: string;
+  suggested_table_name?: string;
+  row_count_estimate?: number;
+  note?: string;
+  columns: ColumnPreview[];
+}
+
+export interface CloudImportItemSpec {
+  id: string;
+  kind: 'sharepoint_list' | 'table_file' | 'document';
+  name: string;
+  table_name?: string;
+  selected_columns?: string[];
+  column_types?: Record<string, string>;
+}
+
+export async function fetchConnectors(): Promise<ConnectorsResponse> {
+  const res = await fetch('./api/connectors', { credentials: 'same-origin' });
+  return readJson<ConnectorsResponse>(res);
+}
+
+export async function syncConnectors(provider?: string): Promise<{
+  status: string;
+  synced: Array<{ provider: string; status: string; files_synced: number; error?: string }>;
+  connectors: ConnectorsResponse;
+  sources: Omit<SourcesResponse, 'status' | 'dictionary'>;
+  dictionary: DictionaryEntry[];
+}> {
+  const res = await fetch('./api/connectors/sync', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ provider: provider || '' }),
+  });
+  return readJson(res);
+}
+
+export async function fetchDatabaseTables(): Promise<{
+  status: string;
+  database: DatabaseStatus;
+  tables: ExternalTableInfo[];
+  selected_tables: string[] | null;
+}> {
+  const res = await fetch('./api/connectors/database/tables', { credentials: 'same-origin' });
+  return readJson(res);
+}
+
+export async function saveSelectedDatabaseTables(tables: string[] | null): Promise<{
+  status: string;
+  selected_tables: string[] | null;
+  connectors: ConnectorsResponse;
+  sources: Omit<SourcesResponse, 'status' | 'dictionary'>;
+  dictionary: DictionaryEntry[];
+}> {
+  const res = await fetch('./api/connectors/database/tables/selection', {
+    method: 'PUT',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tables }),
+  });
+  return readJson(res);
+}
+
+export async function browseCloudDrive(provider: string): Promise<{
+  status: string;
+  provider: string;
+  items: CloudBrowseItem[];
+  connectors: ConnectorsResponse;
+}> {
+  const res = await fetch('./api/connectors/cloud/browse', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ provider }),
+  });
+  return readJson(res);
+}
+
+export async function previewCloudItem(
+  provider: string,
+  item_id: string,
+  kind: CloudBrowseItem['kind'],
+  name: string,
+): Promise<{ status: string; preview: CloudItemStructurePreview }> {
+  const res = await fetch('./api/connectors/cloud/preview', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ provider, item_id, kind, name }),
+  });
+  return readJson(res);
+}
+
+export async function importCloudItems(
+  provider: string,
+  items: CloudImportItemSpec[],
+): Promise<{
+  status: string;
+  imported: Array<Record<string, unknown>>;
+  connectors: ConnectorsResponse;
+  sources: Omit<SourcesResponse, 'status' | 'dictionary'>;
+  dictionary: DictionaryEntry[];
+}> {
+  const res = await fetch('./api/connectors/cloud/import', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ provider, items }),
+  });
+  return readJson(res);
+}
