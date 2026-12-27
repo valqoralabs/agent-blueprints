@@ -119,6 +119,79 @@ export interface AgentStateResponse {
   runtime: RuntimeSummary;
 }
 
+export interface AnswerTable {
+  title: string;
+  sql: string;
+  columns: string[];
+  rows: Array<Record<string, unknown>>;
+}
+
+export interface AnswerChart {
+  type: 'bar' | 'line';
+  title: string;
+  x_key: string;
+  y_keys: string[];
+  data: Array<Record<string, string | number>>;
+}
+
+export interface AnswerCitation {
+  citation_key: string;
+  doc_id: string;
+  filename: string;
+  section: string;
+  excerpt: string;
+}
+
+export interface AnswerArtifacts {
+  tables: AnswerTable[];
+  charts: AnswerChart[];
+  citations: AnswerCitation[];
+  sql_queries: string[];
+}
+
+export interface SourceTableProfile {
+  table_name: string;
+  row_count: number;
+  column_count: number;
+  origin: string;
+  columns: Array<{
+    column_name: string;
+    inferred_type: string;
+    description: string;
+    aliases: string;
+    sample_values: string[];
+  }>;
+}
+
+export interface SourceDocumentSummary {
+  doc_id: string;
+  filename: string;
+  category: string;
+  mime_type: string;
+  char_count: number;
+  chunk_count: number;
+  created_at: string;
+}
+
+export interface DictionaryEntry {
+  table_name: string;
+  column_name: string;
+  inferred_type: string;
+  description: string;
+  aliases: string;
+  sample_values: string[];
+  updated_at: string;
+}
+
+export interface SourcesResponse {
+  status: string;
+  tables: SourceTableProfile[];
+  documents: SourceDocumentSummary[];
+  dictionary: DictionaryEntry[];
+  dictionary_count: number;
+  fts_enabled: boolean;
+}
+
 export interface AskResponse {
   status?: string;
   response?: string;
@@ -127,6 +200,7 @@ export interface AskResponse {
   llm_fallback?: boolean;
   guardrail_blocked?: boolean;
   guardrail_reason?: string;
+  artifacts?: AnswerArtifacts;
   error?: string;
 }
 
@@ -189,4 +263,41 @@ export async function fetchThreads(): Promise<ThreadSummary[]> {
   });
   const data = await parseJson<{ threads?: ThreadSummary[] }>(res);
   return data.threads || [];
+}
+
+export async function fetchSources(): Promise<SourcesResponse> {
+  const res = await fetch('./api/sources', {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+  });
+  return parseJson<SourcesResponse>(res);
+}
+
+export async function uploadSource(payload: {
+  filename: string;
+  content_base64?: string;
+  content?: string;
+  category?: string;
+  description?: string;
+}): Promise<{ status: string; ingested: Record<string, unknown>; sources: Omit<SourcesResponse, 'status' | 'dictionary'>; dictionary: DictionaryEntry[] }> {
+  const res = await fetch('./api/sources/upload', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return parseJson(res);
+}
+
+export async function updateDictionaryEntry(payload: {
+  table_name: string;
+  column_name: string;
+  description: string;
+  aliases?: string;
+}): Promise<{ status: string; entry: DictionaryEntry }> {
+  const res = await fetch('./api/dictionary', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return parseJson(res);
 }

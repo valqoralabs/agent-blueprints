@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Minimize2, RotateCcw, Send, Sparkles } from 'lucide-react';
-import { askAgent } from '../lib/api';
+import { askAgent, type AnswerArtifacts } from '../lib/api';
+import { RichAnswerCard } from './RichAnswerCard';
 
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  artifacts?: AnswerArtifacts;
   meta?: string;
 }
 
@@ -226,6 +228,7 @@ export const AssistantWidget: React.FC<AssistantWidgetProps> = ({
           id: `a-${Date.now()}`,
           role: 'assistant',
           content: reply,
+          artifacts: res.artifacts,
           meta,
         },
       ]);
@@ -326,7 +329,14 @@ export const AssistantWidget: React.FC<AssistantWidgetProps> = ({
                     : 'max-w-[90%] bg-slate-50 border border-slate-200/80 rounded-2xl rounded-tl-sm px-3.5 py-2.5 text-xs text-slate-700'
                 }
               >
-                {m.role === 'user' ? m.content : <MarkdownMessage content={m.content} />}
+                {m.role === 'user' ? (
+                  m.content
+                ) : (
+                  <>
+                    <MarkdownMessage content={m.content} />
+                    {m.artifacts && <RichAnswerCard artifacts={m.artifacts} />}
+                  </>
+                )}
               </div>
               {m.meta && <span className="mt-1 text-[10px] text-slate-400 font-mono">{m.meta}</span>}
             </div>

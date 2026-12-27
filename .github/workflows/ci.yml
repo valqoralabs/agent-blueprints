@@ -214,9 +214,12 @@ jobs:
                       res = client.chat_completion(messages=msgs, model="Qwen/Qwen3.8-27B")
                       choice = res["choices"][0]["message"]
                       if choice.get("tool_calls"):
+                          all_results = []
                           for tc in choice["tool_calls"]:
                               fn = tools[tc["function"]["name"]]
-                              fn(**json.loads(tc["function"]["arguments"]))
+                              all_results.append(fn(**json.loads(tc["function"]["arguments"])))
+                          if all_results:
+                              s["tool_results"] = all_results[0] if len(all_results) == 1 else all_results
                           res2 = client.chat_completion(messages=msgs, model="Qwen/Qwen3.8-27B")
                           text = res2["choices"][0]["message"]["content"]
                       else:
@@ -314,6 +317,11 @@ jobs:
                           res.pop("sanitized", None)
                           return self._send(200, res)
                       if self._dispatch_custom("POST"): return
+                      self._send(404, {"error": "not found"})
+                  def do_PUT(self):
+                      path = urllib.parse.urlsplit(self.path).path
+                      if not self._auth(): return self._send(401, {"error": "unauthorized"})
+                      if self._dispatch_custom("PUT"): return
                       self._send(404, {"error": "not found"})
               return ThreadingHTTPServer((host, port), H)
           EOF

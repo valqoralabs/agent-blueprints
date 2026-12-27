@@ -173,3 +173,126 @@ def test_sweep_endpoint_auth_and_canonical_receipt(running_server) -> None:
     assert receipt["findings_count"] >= len(receipt["items"])
     for item in receipt["items"]:
         assert {"id", "severity", "title", "detail", "action_required"}.issubset(item.keys())
+
+
+def test_sources_upload_dictionary_and_ask_artifacts(running_server) -> None:
+    base_url, token = running_server
+
+    # 1. GET /api/sources requires auth
+    with pytest.raises(urllib.error.HTTPError) as unauth:
+        _http_json(f"{base_url}/api/sources")
+    assert unauth.value.code == 401
+
+    status, initial = _http_json(f"{base_url}/api/sources", token=token)
+    assert status == 200
+    assert initial["status"] == "OK"
+    assert isinstance(initial["tables"], list)
+    assert isinstance(initial["documents"], list)
+    assert len(initial["documents"]) >= 1
+    assert isinstance(initial["dictionary"], list)
+
+    # 2. Upload CSV dataset via POST /api/sources/upload
+    csv_text = "Region,Availability,ActiveUnits\nNorth,81.5,14\nWest,92.0,19\nEast,74.2,11\n"
+    status, csv_res = _http_json(
+        f"{base_url}/api/sources/upload",
+        method="POST",
+        token=token,
+        body={"filename": "fleet_availability.csv", "content": csv_text, "description": "Operating region"},
+    )
+    assert status == 200
+    assert csv_res["status"] == "ok"
+    assert csv_res["ingested"]["table_name"] == "src_fleet_availability"
+    assert csv_res["ingested"]["row_count"] == 3
+
+    # 3. Upload Markdown document via POST /api/sources/upload
+    md_text = "# Readiness Bulletin\n\n## Fuel Reserves\nReserve autonomy target is 14 days at forward depots.\n"
+    status, doc_res = _http_json(
+        f"{base_url}/api/sources/upload",
+        method="POST",
+        token=token,
+        body={"filename": "readiness_bulletin.md", "content": md_text, "category": "policy"},
+    )
+    assert status == 200
+    assert doc_res["ingested"]["kind"] == "document"
+    assert doc_res["ingested"]["chunk_count"] >= 1
+
+    # 4. Update Data Dictionary entry via PUT /api/dictionary
+    status, dict_res = _http_json(
+        f"{base_url}/api/dictionary",
+        method="PUT",
+        token=token,
+        body={
+            "table_name": "src_fleet_availability",
+            "column_name": "availability",
+            "description": "Operational availability percentage",
+            "aliases": "readiness, uptime",
+        },
+    )
+    assert status == 200
+    assert dict_res["entry"]["description"] == "Operational availability percentage"
+    assert "uptime" in dict_res["entry"]["aliases"]
+
+    # 5. Verify invalid upload returns 400
+    with pytest.raises(urllib.error.HTTPError) as bad_upload:
+        _http_json(
+            f"{base_url}/api/sources/upload",
+            method="POST",
+            token=token,
+            body={"filename": "bad.exe", "content": "nope"},
+        )
+    assert bad_upload.value.code == 400
+
+    # 6. POST /ask with tool calls returns verifiable artifacts (table, chart, sql, citations)
+    turn1 = {
+        "choices": [{
+            "message": {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "call_sql",
+                        "type": "function",
+                        "function": {
+                            "name": "query_domain_sql",
+                            "arguments": json.dumps({"sql": "SELECT region, availability FROM src_fleet_availability ORDER BY availability DESC"}),
+                        },
+                    },
+                    {
+                        "id": "call_doc",
+                        "type": "function",
+                        "function": {
+                            "name": "search_documents",
+                            "arguments": json.dumps({"query": "forward depots reserve autonomy"}),
+                        },
+                    },
+                ],
+            }
+        }]
+    }
+    turn2 = {
+        "choices": [{
+            "message": {
+                "role": "assistant",
+                "content": "**Domain Data:** West leads at **92.0%**. **Indexed Documents:** Reserve target is **14 days** [1].",
+            }
+        }]
+    }
+    with patch.object(GatewayClient, "chat_completion", side_effect=[turn1, turn2]):
+        status, ask_res = _http_json(
+            f"{base_url}/ask",
+            method="POST",
+            token=token,
+            body={"prompt": "Summarize regional availability and fuel reserve target"},
+        )
+    assert status == 200
+    assert ask_res["llm_fallback"] is False
+    artifacts = ask_res.get("artifacts")
+    assert isinstance(artifacts, dict)
+    assert len(artifacts["tables"]) == 1
+    assert artifacts["tables"][0]["columns"] == ["region", "availability"]
+    assert len(artifacts["tables"][0]["rows"]) == 3
+    assert len(artifacts["charts"]) == 1
+    assert artifacts["charts"][0]["type"] == "bar"
+    assert len(artifacts["sql_queries"]) == 1
+    assert len(artifacts["citations"]) >= 1
+    assert artifacts["citations"][0]["filename"] == "readiness_bulletin.md"
