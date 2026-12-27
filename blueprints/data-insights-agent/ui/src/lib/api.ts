@@ -297,7 +297,7 @@ export async function saveSelectedDatabaseTables(tables: string[] | null): Promi
   sources: Omit<SourcesResponse, 'status' | 'dictionary'>;
   dictionary: DictionaryEntry[];
 }> {
-  const res = await fetch('./api/connectors/database/tables', {
+  const res = await fetch('./api/connectors/database/tables/selection', {
     method: 'PUT',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },

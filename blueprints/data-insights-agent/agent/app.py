@@ -306,7 +306,7 @@ def api_browse_database_tables(ctx: Optional[RequestContext] = None) -> Dict[str
     }
 
 
-@app.route("/api/connectors/database/tables", methods=("PUT",))
+@app.route("/api/connectors/database/tables/selection", methods=("PUT",))
 def api_save_database_tables(ctx: RequestContext) -> Dict[str, Any]:
     payload = ctx.json(default={}) or {}
     raw_tables = payload.get("tables")

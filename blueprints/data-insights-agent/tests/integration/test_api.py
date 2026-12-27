@@ -368,9 +368,9 @@ def test_connectors_database_tables_and_cloud_endpoints(running_server) -> None:
     assert tbls["status"] == "ok"
     assert isinstance(tbls["tables"], list)
 
-    # PUT /api/connectors/database/tables validates & saves table selection
+    # PUT /api/connectors/database/tables/selection validates & saves table selection
     status, saved = _http_json(
-        f"{base_url}/api/connectors/database/tables",
+        f"{base_url}/api/connectors/database/tables/selection",
         method="PUT",
         token=token,
         body={"tables": ["records"]},
@@ -380,7 +380,7 @@ def test_connectors_database_tables_and_cloud_endpoints(running_server) -> None:
 
     # Reset selection to all
     status, reset = _http_json(
-        f"{base_url}/api/connectors/database/tables",
+        f"{base_url}/api/connectors/database/tables/selection",
         method="PUT",
         token=token,
         body={"tables": None},
