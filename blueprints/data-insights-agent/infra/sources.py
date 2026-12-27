@@ -186,8 +186,46 @@ def _normalize_pdf_layout_text(raw: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(cleaned_lines)).strip()
 
 
+def _ocr_pdf_page(raw_bytes: bytes, page_idx_zero: int) -> str:
+    """Render one scanned PDF page to PNG via pypdfium2 and run local Tesseract OCR."""
+    try:
+        import pypdfium2 as pdfium  # type: ignore
+        import pytesseract  # type: ignore
+    except ImportError:
+        return ""
+    pdf = pdfium.PdfDocument(raw_bytes)
+    try:
+        page = pdf[page_idx_zero]
+        bitmap = page.render(scale=2.0)
+        pil_img = bitmap.to_pil()
+        return (pytesseract.image_to_string(pil_img) or "").strip()
+    finally:
+        pdf.close()
+
+
+def _extract_image_ocr(raw_bytes: bytes) -> List[Tuple[str, str]]:
+    """Run local Tesseract OCR on an uploaded image file (.png/.jpg/.tiff/.webp)."""
+    try:
+        import pytesseract  # type: ignore
+        from PIL import Image  # type: ignore
+    except ImportError as exc:
+        raise ValueError("Image OCR requires 'pytesseract' and 'Pillow' (install from requirements.txt).") from exc
+    img = Image.open(io.BytesIO(raw_bytes))
+    try:
+        txt = (pytesseract.image_to_string(img) or "").strip()
+    except Exception as exc:
+        raise ValueError(f"Tesseract OCR failed: {exc}") from exc
+    if not txt:
+        raise ValueError("No readable text detected in uploaded image.")
+    chunks: List[Tuple[str, str]] = []
+    for idx, part in enumerate(_split_text(txt, CHUNK_TARGET_CHARS), start=1):
+        label = "Image (OCR)" if idx == 1 else f"Image (OCR part {idx})"
+        chunks.append((label, part))
+    return chunks
+
+
 def _extract_pdf_text(raw_bytes: bytes) -> List[Tuple[str, str]]:
-    """Extract page-labeled text chunks from a PDF via pure-Python `pypdf` layout mode."""
+    """Extract page-labeled text chunks from a PDF via `pypdf` layout mode with Tesseract OCR fallback."""
     try:
         from pypdf import PdfReader  # type: ignore
     except ImportError as exc:
@@ -200,13 +238,25 @@ def _extract_pdf_text(raw_bytes: bytes) -> List[Tuple[str, str]]:
         except TypeError:
             raw_txt = page.extract_text() or ""
         txt = _normalize_pdf_layout_text(raw_txt)
+        used_ocr = False
+        if len(txt) < 20:
+            try:
+                ocr_txt = _ocr_pdf_page(raw_bytes, page_idx - 1)
+            except Exception:
+                ocr_txt = ""
+            if ocr_txt:
+                txt = _normalize_pdf_layout_text(ocr_txt)
+                used_ocr = True
         if not txt:
             continue
         for sub_idx, part in enumerate(_split_text(txt, CHUNK_TARGET_CHARS), start=1):
-            label = f"Page {page_idx}" if sub_idx == 1 else f"Page {page_idx} (part {sub_idx})"
+            if used_ocr:
+                label = f"Page {page_idx} (OCR)" if sub_idx == 1 else f"Page {page_idx} (OCR part {sub_idx})"
+            else:
+                label = f"Page {page_idx}" if sub_idx == 1 else f"Page {page_idx} (part {sub_idx})"
             chunks.append((label, part))
     if not chunks:
-        raise ValueError("No extractable text found in PDF document (scanned/image-only PDFs require OCR before upload).")
+        raise ValueError("No extractable text found in PDF document (scanned/image-only PDFs require Tesseract OCR).")
     return chunks
 
 
@@ -447,6 +497,59 @@ class SourcesStore:
                 ]
                 merged.append({**tbl_entry, "columns": cols})
             return merged
+        native_profile = None
+        if hasattr(self.db, "profile_external_tables"):
+            try:
+                native_profile = self.db.profile_external_tables()
+            except Exception:
+                native_profile = None
+        if native_profile is not None:
+            out_native: List[Dict[str, Any]] = []
+            for tbl_entry in native_profile:
+                tname = str(tbl_entry.get("table_name") or "").strip()
+                if not IDENTIFIER_RE.match(tname) or not self._is_user_table(tname):
+                    continue
+                col_list: List[Dict[str, Any]] = []
+                for c in (tbl_entry.get("columns") or []):
+                    cname = str(c.get("column_name") or "").strip()
+                    if not IDENTIFIER_RE.match(cname):
+                        continue
+                    ctype = str(c.get("inferred_type") or "TEXT").upper()
+                    samples = list(c.get("sample_values") or [])[:3]
+                    desc, aliases = existing.get((tname, cname), ("", ""))
+                    conn.execute(
+                        """
+                        INSERT INTO valqora_data_dictionary
+                          (table_name, column_name, inferred_type, description, aliases, sample_values_json, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(table_name, column_name) DO UPDATE SET
+                          inferred_type = excluded.inferred_type,
+                          sample_values_json = excluded.sample_values_json,
+                          updated_at = excluded.updated_at
+                        """,
+                        (tname, cname, ctype, desc, aliases, json.dumps(samples), ts),
+                    )
+                    col_list.append(
+                        {
+                            "column_name": cname,
+                            "inferred_type": ctype,
+                            "description": desc,
+                            "aliases": aliases,
+                            "sample_values": samples,
+                        }
+                    )
+                out_native.append(
+                    {
+                        "table_name": tname,
+                        "row_count": int(tbl_entry.get("row_count") or 0),
+                        "column_count": len(col_list),
+                        "columns": col_list,
+                        "origin": str(tbl_entry.get("origin") or "external_sql"),
+                    }
+                )
+            self._ext_profile_cache = out_native
+            self._ext_profile_cache_ts = time.monotonic()
+            return out_native
         try:
             tables_res = self.db.query_external_metadata(
                 """
@@ -869,8 +972,83 @@ class SourcesStore:
             "row_count": ingested_tables[0]["row_count"],
         }
 
+    def ingest_parquet(self, filename: str, raw_bytes: bytes, *, table_name: str = "", description: str = "") -> Dict[str, Any]:
+        """Validate and load a `.parquet` file via DuckDB into a sanitized `src_<slug>` SQLite table."""
+        if not raw_bytes:
+            raise ValueError("Uploaded Parquet file is empty.")
+        if len(raw_bytes) > MAX_UPLOAD_BYTES:
+            raise ValueError(f"Parquet file exceeds maximum size ({MAX_UPLOAD_BYTES} bytes).")
+        try:
+            import duckdb  # type: ignore
+        except ImportError as exc:
+            raise ValueError("Parquet ingestion requires 'duckdb' (install from requirements.txt).") from exc
+        import tempfile
+
+        stem = Path(filename or "dataset.parquet").stem
+        base_slug = _sanitize_identifier(table_name or stem, fallback="dataset")
+        tbl = base_slug if base_slug.startswith("src_") else f"src_{base_slug[:44].rstrip('_')}"
+        if not IDENTIFIER_RE.match(tbl):
+            raise ValueError(f"Could not derive valid table name from '{filename}'.")
+
+        tmp_path: Optional[Path] = None
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".parquet", delete=False) as tmp:
+                tmp.write(raw_bytes)
+                tmp_path = Path(tmp.name)
+            dconn = duckdb.connect(":memory:")
+            try:
+                cur = dconn.execute(
+                    "SELECT * FROM read_parquet(?) LIMIT ?",
+                    [str(tmp_path), MAX_CSV_ROWS],
+                )
+                raw_cols = [desc[0] for desc in (cur.description or [])]
+                raw_rows = cur.fetchall()
+            finally:
+                dconn.close()
+        finally:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except Exception:
+                    pass
+
+        if not raw_cols:
+            raise ValueError("Parquet file contains no columns.")
+        headers = _dedupe_columns(raw_cols)
+        str_rows = [["" if v is None else str(v) for v in row] for row in raw_rows]
+        col_types = [
+            _infer_sqlite_type([r[i] for r in str_rows if i < len(r)])
+            for i in range(len(headers))
+        ]
+        col_defs = ", ".join(f'"{col}" {ctype}' for col, ctype in zip(headers, col_types))
+        placeholders = ", ".join("?" for _ in headers)
+        quoted_cols = ", ".join(f'"{col}"' for col in headers)
+        coerced_batch = [
+            tuple(_coerce_value(r[i] if i < len(r) else "", col_types[i]) for i in range(len(headers)))
+            for r in str_rows
+        ]
+        with self._lock, self._connect() as conn:
+            conn.execute(f'DROP TABLE IF EXISTS "{tbl}"')
+            conn.execute(f'CREATE TABLE "{tbl}" ({col_defs})')
+            if coerced_batch:
+                conn.executemany(
+                    f'INSERT INTO "{tbl}" ({quoted_cols}) VALUES ({placeholders})',
+                    coerced_batch,
+                )
+            conn.commit()
+        self.profile_tables()
+        if description.strip() and headers:
+            self.update_dictionary_entry(tbl, headers[0], description.strip())
+        return {
+            "kind": "table",
+            "table_name": tbl,
+            "filename": Path(filename).name,
+            "row_count": len(coerced_batch),
+            "columns": [{"column_name": c, "inferred_type": t} for c, t in zip(headers, col_types)],
+        }
+
     def ingest_document(self, filename: str, raw_bytes: bytes, *, category: str = "general") -> Dict[str, Any]:
-        """Extract text from `.txt`/`.md`/`.docx`/`.pdf` and index citation chunks."""
+        """Extract text from `.txt`/`.md`/`.docx`/`.pdf` (with OCR) or image files and index citation chunks."""
         if not raw_bytes:
             raise ValueError("Uploaded document is empty.")
         if len(raw_bytes) > MAX_UPLOAD_BYTES:
@@ -888,8 +1066,13 @@ class SourcesStore:
         elif ext == ".pdf":
             mime = "application/pdf"
             chunks = _extract_pdf_text(raw_bytes)
+        elif ext in (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp"):
+            mime = f"image/{ext.lstrip('.').replace('jpg', 'jpeg')}"
+            chunks = _extract_image_ocr(raw_bytes)
         else:
-            raise ValueError(f"Unsupported document format '{ext}'. Use .csv, .xlsx, .md, .txt, .docx, or .pdf.")
+            raise ValueError(
+                f"Unsupported document format '{ext}'. Use .csv, .xlsx, .parquet, .md, .txt, .docx, .pdf, .png, .jpg, or .tiff."
+            )
 
         if not chunks:
             raise ValueError("Document contains no indexable text.")

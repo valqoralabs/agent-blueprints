@@ -334,3 +334,26 @@ def test_sources_upload_xlsx_workbook(running_server) -> None:
     assert res["ingested"]["sheets_ingested"] == 1
     assert res["ingested"]["table_name"] == "src_branch_orders"
     assert res["ingested"]["row_count"] == 2
+
+
+def test_connectors_status_and_sync_endpoint(running_server) -> None:
+    base_url, token = running_server
+    status, conn = _http_json(f"{base_url}/api/connectors", token=token)
+    assert status == 200
+    assert conn["status"] == "ok"
+    assert "mssql" in conn["database"]["supported_engines"]
+    assert "snowflake" in conn["database"]["supported_engines"]
+    assert "bigquery" in conn["database"]["supported_engines"]
+    assert "parquet" in conn["upload_formats"]
+    drive_ids = {d["id"] for d in conn["cloud_drives"]}
+    assert drive_ids == {"sharepoint", "onedrive", "google_drive"}
+
+    status, synced = _http_json(
+        f"{base_url}/api/connectors/sync",
+        method="POST",
+        token=token,
+        body={},
+    )
+    assert status == 200
+    assert synced["status"] == "ok"
+    assert isinstance(synced["synced"], list)

@@ -167,3 +167,48 @@ export async function updateDictionaryEntry(payload: {
   });
   return readJson(res);
 }
+
+export interface CloudDriveStatus {
+  id: string;
+  label: string;
+  configured: boolean;
+  last_synced_at: string;
+  files_synced: number;
+  last_error: string;
+}
+
+export interface DatabaseStatus {
+  provider: string;
+  engine?: string;
+  backend: string;
+  read_only: boolean;
+  supported_engines?: string[];
+}
+
+export interface ConnectorsResponse {
+  status: string;
+  database: DatabaseStatus;
+  cloud_drives: CloudDriveStatus[];
+  upload_formats: string[];
+}
+
+export async function fetchConnectors(): Promise<ConnectorsResponse> {
+  const res = await fetch('./api/connectors', { credentials: 'same-origin' });
+  return readJson<ConnectorsResponse>(res);
+}
+
+export async function syncConnectors(provider?: string): Promise<{
+  status: string;
+  synced: Array<{ provider: string; status: string; files_synced: number; error?: string }>;
+  connectors: ConnectorsResponse;
+  sources: Omit<SourcesResponse, 'status' | 'dictionary'>;
+  dictionary: DictionaryEntry[];
+}> {
+  const res = await fetch('./api/connectors/sync', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ provider: provider || '' }),
+  });
+  return readJson(res);
+}

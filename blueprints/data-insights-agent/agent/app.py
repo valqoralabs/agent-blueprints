@@ -15,6 +15,7 @@ from agent.guardrails import post_llm, pre_llm
 from agent.mcp_client import MCPClient, get_tool_trace, reset_tool_trace, start_tool_trace
 from agent.prompts import build_system_prompt
 from infra.config import load_config
+from infra.connectors.cloud_drives import get_cloud_drive_manager
 from infra.database import get_database
 from infra.memory import get_memory
 from infra.packs import get_active_pack, get_app_title, seed_pack_documents_and_glossary
@@ -39,6 +40,12 @@ try:
     seed_pack_documents_and_glossary(sources, active_pack)
 except Exception:
     pass
+cloud_drives = get_cloud_drive_manager()
+if os.getenv("INSIGHTS_AUTO_SYNC_CLOUD") == "1":
+    try:
+        cloud_drives.sync(sources)
+    except Exception:
+        pass
 memory = get_memory(cfg)
 sync_manager = get_sync_manager(db=db)
 mcp_client = MCPClient(config=cfg, db=db, memory=memory)
@@ -240,12 +247,44 @@ def api_upload_source(ctx: RequestContext) -> Dict[str, Any]:
         ingested = sources.ingest_csv(filename, raw_bytes, description=description)
     elif ext == ".xlsx":
         ingested = sources.ingest_xlsx(filename, raw_bytes, description=description)
+    elif ext == ".parquet":
+        ingested = sources.ingest_parquet(filename, raw_bytes, description=description)
     else:
         ingested = sources.ingest_document(filename, raw_bytes, category=category)
 
     return {
         "status": "ok",
         "ingested": ingested,
+        "sources": sources.list_sources(),
+        "dictionary": sources.get_data_dictionary(),
+    }
+
+
+def _connectors_payload() -> Dict[str, Any]:
+    return {
+        "status": "ok",
+        "database": db.status_summary(),
+        "cloud_drives": cloud_drives.status(),
+        "upload_formats": ["csv", "xlsx", "parquet", "pdf", "docx", "md", "txt", "png", "jpg", "tiff"],
+    }
+
+
+@app.route("/api/connectors", methods=("GET",))
+def api_list_connectors(ctx: Optional[RequestContext] = None) -> Dict[str, Any]:
+    _ = ctx
+    return _connectors_payload()
+
+
+@app.route("/api/connectors/sync", methods=("POST",))
+def api_sync_connectors(ctx: RequestContext) -> Dict[str, Any]:
+    payload = ctx.json(default={}) or {}
+    provider = str(payload.get("provider") or "").strip().lower()
+    force = bool(payload.get("force", False))
+    synced = cloud_drives.sync(sources, provider=provider, force=force)
+    return {
+        "status": "ok",
+        "synced": synced,
+        "connectors": _connectors_payload(),
         "sources": sources.list_sources(),
         "dictionary": sources.get_data_dictionary(),
     }

@@ -28,10 +28,10 @@ def build_system_prompt(config: RuntimeConfig) -> str:
     if pack.enabled_live_tools:
         live_note = f"\nAvailable live domain tools: {', '.join(f'`{t}`' for t in pack.enabled_live_tools)}."
 
-    sql_dialect_rule = (
-        "Use strict PostgreSQL SELECT syntax (e.g. `NOW() - INTERVAL '24 hours'`, `ROUND((x)::numeric, 2)`, double-quoted identifiers only if needed — never SQLite `datetime()` or `strftime()`). "
-        if config.data.provider == "external"
-        else "Use clean read-only SQLite SELECT syntax. "
+    from infra.connectors.sql_engines import dialect_prompt_rule_for_engine
+
+    sql_dialect_rule = dialect_prompt_rule_for_engine(
+        config.data.engine if config.data.provider == "external" else "sqlite"
     )
 
     return (

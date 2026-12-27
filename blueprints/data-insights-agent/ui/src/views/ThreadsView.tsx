@@ -416,7 +416,7 @@ export const ThreadsView: React.FC<ThreadsViewProps> = ({
             <input
               ref={fileRef}
               type="file"
-              accept=".csv,.xlsx,.pdf,.docx,.md,.markdown,.txt"
+              accept=".csv,.xlsx,.parquet,.pdf,.docx,.md,.markdown,.txt,.png,.jpg,.jpeg,.tif,.tiff,.webp"
               className="hidden"
               onChange={(e) => {
                 const f = e.target.files?.[0];
@@ -441,7 +441,7 @@ export const ThreadsView: React.FC<ThreadsViewProps> = ({
               type="text"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              placeholder="Ask a question or attach CSV, XLSX, PDF, or DOCX…"
+              placeholder="Ask a question or attach CSV, XLSX, Parquet, PDF, or DOCX…"
               className="flex-1 bg-transparent border-0 text-[13px] focus:outline-none"
               style={{ color: 'var(--bp-ink)' }}
             />
