@@ -261,9 +261,14 @@ def api_upload_source(ctx: RequestContext) -> Dict[str, Any]:
 
 
 def _connectors_payload() -> Dict[str, Any]:
+    db_status = dict(db.status_summary())
+    if db.has_external_connector():
+        counts = sources.cached_external_table_counts()
+        db_status["available_tables_count"] = counts["available_tables_count"]
+        db_status["selected_tables_count"] = counts["selected_tables_count"]
     return {
         "status": "ok",
-        "database": db.status_summary(),
+        "database": db_status,
         "cloud_drives": cloud_drives.status(),
         "upload_formats": ["csv", "xlsx", "parquet", "pdf", "docx", "md", "txt", "png", "jpg", "tiff"],
     }
@@ -284,6 +289,107 @@ def api_sync_connectors(ctx: RequestContext) -> Dict[str, Any]:
     return {
         "status": "ok",
         "synced": synced,
+        "connectors": _connectors_payload(),
+        "sources": sources.list_sources(),
+        "dictionary": sources.get_data_dictionary(),
+    }
+
+
+@app.route("/api/connectors/database/tables", methods=("GET",))
+def api_browse_database_tables(ctx: Optional[RequestContext] = None) -> Dict[str, Any]:
+    _ = ctx
+    return {
+        "status": "ok",
+        "database": db.status_summary(),
+        "tables": sources.browse_external_tables(),
+        "selected_tables": sources.get_selected_external_tables(),
+    }
+
+
+@app.route("/api/connectors/database/tables", methods=("PUT",))
+def api_save_database_tables(ctx: RequestContext) -> Dict[str, Any]:
+    payload = ctx.json(default={}) or {}
+    raw_tables = payload.get("tables")
+    if raw_tables is None:
+        selected = sources.set_selected_external_tables(None)
+    elif isinstance(raw_tables, list):
+        selected = sources.set_selected_external_tables([str(t) for t in raw_tables])
+    else:
+        raise ValueError("Field 'tables' must be a list of table names or null.")
+    src_summary = sources.list_sources()
+    return {
+        "status": "ok",
+        "selected_tables": selected,
+        "connectors": _connectors_payload(),
+        "sources": src_summary,
+        "dictionary": sources.get_data_dictionary(),
+    }
+
+
+@app.route("/api/connectors/database/connect", methods=("POST",))
+def api_connect_database(ctx: RequestContext) -> Dict[str, Any]:
+    from infra.connectors.sql_engines import build_sql_adapter_from_params
+
+    payload = ctx.json(default={}) or {}
+    engine = str(payload.get("engine") or "postgresql").strip().lower()
+    adapter = build_sql_adapter_from_params(engine, payload, max_rows_default=cfg.data.max_rows)
+    # Verify connectivity & discover schema before switching active adapter
+    adapter.profile_tables()
+    db.set_external_adapter(adapter, engine=adapter.engine)
+    sources.invalidate_external_cache()
+    app.flow_data["system_prompt"] = build_system_prompt(db.config)
+    tables = sources.browse_external_tables(force=True)
+    return {
+        "status": "ok",
+        "database": db.status_summary(),
+        "tables": tables,
+        "selected_tables": sources.get_selected_external_tables(),
+        "connectors": _connectors_payload(),
+        "sources": sources.list_sources(),
+        "dictionary": sources.get_data_dictionary(),
+    }
+
+
+@app.route("/api/connectors/cloud/browse", methods=("POST",))
+def api_browse_cloud_drive(ctx: RequestContext) -> Dict[str, Any]:
+    payload = ctx.json(default={}) or {}
+    provider = str(payload.get("provider") or "").strip().lower()
+    cfg_overrides = payload.get("config")
+    if isinstance(cfg_overrides, dict) and cfg_overrides:
+        cloud_drives.configure(provider, cfg_overrides)
+    items = cloud_drives.browse(provider)
+    return {
+        "status": "ok",
+        "provider": provider,
+        "items": items,
+        "connectors": _connectors_payload(),
+    }
+
+
+@app.route("/api/connectors/cloud/preview", methods=("POST",))
+def api_preview_cloud_item(ctx: RequestContext) -> Dict[str, Any]:
+    payload = ctx.json(default={}) or {}
+    provider = str(payload.get("provider") or "").strip().lower()
+    item_id = str(payload.get("item_id") or "").strip()
+    kind = str(payload.get("kind") or "document").strip()
+    name = str(payload.get("name") or "").strip()
+    if not item_id:
+        raise ValueError("Field 'item_id' is required.")
+    preview = cloud_drives.preview_item(sources, provider, item_id, kind=kind, name=name)
+    return {"status": "ok", "preview": preview}
+
+
+@app.route("/api/connectors/cloud/import", methods=("POST",))
+def api_import_cloud_items(ctx: RequestContext) -> Dict[str, Any]:
+    payload = ctx.json(default={}) or {}
+    provider = str(payload.get("provider") or "").strip().lower()
+    items = payload.get("items")
+    if not isinstance(items, list) or not items:
+        raise ValueError("Field 'items' must be a non-empty list.")
+    imported = cloud_drives.import_items(sources, provider, items)
+    return {
+        "status": "ok",
+        "imported": imported,
         "connectors": _connectors_payload(),
         "sources": sources.list_sources(),
         "dictionary": sources.get_data_dictionary(),

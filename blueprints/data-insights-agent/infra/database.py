@@ -251,6 +251,22 @@ class DatabaseAdapter:
         """Return True when backed by a live external read-only SQL adapter or DBConnector."""
         return self.provider == "external" and (self._connector is not None or self._sql_adapter is not None)
 
+    def set_external_adapter(self, adapter: Any, *, engine: Optional[str] = None) -> Dict[str, Any]:
+        """Swap the active external read-only SQL adapter at runtime (thread-safe)."""
+        from dataclasses import replace
+        from infra.connectors.sql_engines import PostgresSQLAdapter
+
+        eff_engine = str(engine or getattr(adapter, "engine", "postgresql"))
+        with self._lock:
+            self.provider = "external"
+            self._sql_adapter = adapter
+            self._connector = getattr(adapter, "_connector", None) if isinstance(adapter, PostgresSQLAdapter) else None
+            self.config = replace(
+                self.config,
+                data=replace(self.config.data, provider="external", engine=eff_engine),
+            )
+        return self.status_summary()
+
     def sql_engine(self) -> str:
         """Return active SQL engine identifier (`sqlite`, `postgresql`, `mssql`, `mysql`, `snowflake`, `bigquery`)."""
         if self._sql_adapter is not None:

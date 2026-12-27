@@ -282,3 +282,190 @@ def test_cloud_drive_connectors_sharepoint_onedrive_gdrive(tmp_path: Path, monke
     assert st["sharepoint"]["configured"] is True
     assert st["onedrive"]["configured"] is True
     assert st["google_drive"]["configured"] is True
+
+
+def test_database_table_selection_persistence_and_dictionary_filtering(tmp_path: Path) -> None:
+    cfg = RuntimeConfig(
+        agent=AgentConfig(name="Data Insights", slug="data-insights-agent", mode="read-only"),
+        data=DataConfig(
+            provider="external",
+            engine="postgresql",
+            sqlite_path=str(tmp_path / "state.db"),
+        ),
+        memory=MemoryConfig(provider="inbuilt", sqlite_path=str(tmp_path / "checkpoints.db")),
+        mcp=MCPConfig(expose_server=True, transport="inprocess"),
+        sync=SyncConfig(enabled=False),
+    )
+    fake_conn = MagicMock()
+
+    def _query(sql: str, params=None, max_rows=200):
+        s = sql.lower()
+        if "information_schema.tables" in s:
+            return {"status": "SUCCESS", "data": [{"table_name": "orders"}, {"table_name": "customers"}]}
+        if "information_schema.columns" in s:
+            return {
+                "status": "SUCCESS",
+                "data": [
+                    {"table_name": "orders", "column_name": "order_id", "data_type": "text"},
+                    {"table_name": "orders", "column_name": "total_ngn", "data_type": "numeric"},
+                    {"table_name": "customers", "column_name": "customer_id", "data_type": "text"},
+                ],
+            }
+        if "count(*)" in s:
+            return {"status": "SUCCESS", "data": [{"cnt": 10}]}
+        return {"status": "SUCCESS", "data": [{"order_id": "O-1", "total_ngn": 500, "customer_id": "C-1"}]}
+
+    fake_conn.execute_safe_query.side_effect = _query
+    from infra.connectors.sql_engines import PostgresSQLAdapter
+
+    db = DatabaseAdapter(
+        RuntimeConfig(
+            agent=cfg.agent,
+            data=DataConfig(provider="inbuilt", sqlite_path=str(tmp_path / "state.db")),
+            memory=cfg.memory,
+            mcp=cfg.mcp,
+            sync=cfg.sync,
+        )
+    )
+    adapter = PostgresSQLAdapter("postgresql://ro:s3cr3tpass@db.example.com:5432/analytics", connector=fake_conn)
+    status = db.set_external_adapter(adapter)
+    assert "s3cr3tpass" not in str(status)
+    assert status["location_hint"] == "db.example.com:5432/analytics"
+
+    store = SourcesStore(cfg, db=db, skip_default_seed=True)
+    # Initial state: all discovered tables enabled
+    all_tbls = store.browse_external_tables(force=True)
+    assert {t["table_name"] for t in all_tbls} == {"orders", "customers"}
+    assert all(t["selected"] is True for t in all_tbls)
+    assert {t["table_name"] for t in store.profile_tables()} == {"orders", "customers"}
+
+    # Add analyst description on customers.customer_id
+    store.update_dictionary_entry("customers", "customer_id", "Unique customer identifier", "cid")
+
+    # Select only `orders`
+    store.set_selected_external_tables(["orders"])
+    assert {t["table_name"] for t in store.profile_tables()} == {"orders"}
+    dict_entries = store.get_data_dictionary()
+    assert {e["table_name"] for e in dict_entries} == {"orders"}
+
+    # browse_external_tables still returns full catalog with selected flags
+    browsed = {t["table_name"]: t["selected"] for t in store.browse_external_tables()}
+    assert browsed == {"orders": True, "customers": False}
+
+    # Re-selecting restores analyst description untouched
+    store.set_selected_external_tables(None)
+    restored = {(e["table_name"], e["column_name"]): e["description"] for e in store.get_data_dictionary()}
+    assert restored[("customers", "customer_id")] == "Unique customer identifier"
+
+
+def test_sharepoint_browse_preview_and_selective_list_import(tmp_path: Path) -> None:
+    _, db, store = _make_store_and_db(tmp_path)
+    mgr = CloudDriveManager()
+    mgr.configure(
+        "sharepoint",
+        {"site_id": "https://contoso.sharepoint.com/sites/ops", "access_token": "tok-sp-test"},
+    )
+    st = {c["id"]: c for c in mgr.status()}
+    assert st["sharepoint"]["configured"] is True
+    assert "tok-sp-test" not in str(st)
+
+    # 1. Browse returns SharePoint List + Document Library table file (skips hidden list)
+    browse_http = MagicMock()
+    browse_http.get.side_effect = [
+        MagicMock(
+            status_code=200,
+            json=lambda: {
+                "value": [
+                    {"id": "list-1", "name": "OpsQueue", "displayName": "Ops Queue", "description": "Active cases", "list": {"hidden": False, "template": "genericList"}},
+                    {"id": "list-h", "name": "Hidden", "displayName": "Hidden", "list": {"hidden": True, "template": "genericList"}},
+                    {"id": "lib-1", "name": "Documents", "displayName": "Documents", "list": {"hidden": False, "template": "documentLibrary"}},
+                ]
+            },
+        ),
+        MagicMock(
+            raise_for_status=lambda: None,
+            json=lambda: {
+                "value": [
+                    {"id": "file-1", "name": "Targets.csv", "size": 256, "file": {}},
+                ]
+            },
+        ),
+    ]
+    items = mgr.browse("sharepoint", http_client=browse_http)
+    assert [(i["kind"], i["display_name"]) for i in items] == [
+        ("sharepoint_list", "Ops Queue"),
+        ("table_file", "Targets.csv"),
+    ]
+
+    # 2. Preview SharePoint List structure
+    pv_http = MagicMock()
+    pv_http.get.side_effect = [
+        MagicMock(
+            status_code=200,
+            json=lambda: {
+                "value": [
+                    {"name": "Title", "hidden": False},
+                    {"name": "Amount", "hidden": False, "number": {}},
+                    {"name": "InternalNotes", "hidden": False},
+                ]
+            },
+        ),
+        MagicMock(
+            raise_for_status=lambda: None,
+            json=lambda: {
+                "value": [
+                    {"fields": {"@odata.etag": "x", "_UIVersionString": "1.0", "Title": "Lagos Hub", "Amount": "450", "InternalNotes": "skip"}},
+                    {"fields": {"@odata.etag": "y", "Title": "Abuja Hub", "Amount": "300", "InternalNotes": "skip"}},
+                ]
+            },
+        ),
+    ]
+    preview = mgr.preview_item(store, "sharepoint", "list-1", kind="sharepoint_list", name="Ops Queue", http_client=pv_http)
+    assert preview["suggested_table_name"] == "src_ops_queue"
+    col_names = [c["column_name"] for c in preview["columns"]]
+    assert col_names == ["Title", "Amount", "InternalNotes"]
+
+    # 3. Selective import (only Title + Amount, override Amount -> INTEGER, custom table_name)
+    imp_http = MagicMock()
+    imp_http.get.side_effect = [
+        MagicMock(
+            raise_for_status=lambda: None,
+            json=lambda: {
+                "value": [
+                    {"fields": {"Title": "Lagos Hub", "Amount": "450", "InternalNotes": "skip"}},
+                    {"fields": {"Title": "Abuja Hub", "Amount": "300", "InternalNotes": "skip"}},
+                ]
+            },
+        ),
+    ]
+    imported = mgr.import_items(
+        store,
+        "sharepoint",
+        [
+            {
+                "id": "list-1",
+                "kind": "sharepoint_list",
+                "name": "Ops Queue",
+                "table_name": "src_sp_ops_queue",
+                "selected_columns": ["Title", "Amount"],
+                "column_types": {"Title": "TEXT", "Amount": "INTEGER"},
+            }
+        ],
+        http_client=imp_http,
+    )
+    assert imported[0]["table_name"] == "src_sp_ops_queue"
+    assert imported[0]["row_count"] == 2
+    q = db.execute_safe_query("SELECT title, amount FROM src_sp_ops_queue ORDER BY amount DESC")
+    assert q["data"] == [{"title": "Lagos Hub", "amount": 450}, {"title": "Abuja Hub", "amount": 300}]
+
+
+def test_runtime_database_connect_never_leaks_credentials() -> None:
+    from infra.connectors.sql_engines import build_sql_adapter_from_params
+
+    adapter = build_sql_adapter_from_params(
+        "postgresql",
+        {"host": "pg.internal", "port": "5432", "database": "ledger", "username": "ro", "password": "UltraSecretPassword!"},
+    )
+    summary = adapter.status_summary()
+    assert "UltraSecretPassword" not in json.dumps(summary)
+    assert summary["location_hint"] == "pg.internal:5432/ledger"

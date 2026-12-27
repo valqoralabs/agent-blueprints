@@ -9,6 +9,8 @@ interface DataViewProps {
   uploadNotice: string | null;
   onAttachFile: (file: File) => void;
   onSyncConnector: (provider?: string) => void;
+  onOpenDatabaseConnect: () => void;
+  onOpenCloudConnect: (provider: string) => void;
 }
 
 const ENGINE_LABELS: Record<string, string> = {
@@ -27,6 +29,8 @@ export const DataView: React.FC<DataViewProps> = ({
   uploadNotice,
   onAttachFile,
   onSyncConnector,
+  onOpenDatabaseConnect,
+  onOpenCloudConnect,
 }) => {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const dbEngine = connectors?.database?.engine || 'sqlite';
@@ -113,19 +117,33 @@ export const DataView: React.FC<DataViewProps> = ({
                   </span>
                 </div>
                 <div className="text-[11.5px] mt-0.5" style={{ color: 'var(--bp-ink-muted)' }}>
-                  Supported engines: {supportedEngines}
+                  {connectors.database.provider === 'external' &&
+                  typeof connectors.database.selected_tables_count === 'number' &&
+                  typeof connectors.database.available_tables_count === 'number'
+                    ? `${connectors.database.selected_tables_count} of ${connectors.database.available_tables_count} tables connected · Supported: ${supportedEngines}`
+                    : `Supported engines: ${supportedEngines}`}
                 </div>
               </div>
-              <span
-                className="text-[11px] bp-mono px-2 py-0.5 bp-radius border"
-                style={{
-                  borderColor: 'var(--bp-border)',
-                  backgroundColor: 'var(--bp-surface)',
-                  color: 'var(--bp-ink-2)',
-                }}
-              >
-                Active
-              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <span
+                  className="text-[11px] bp-mono px-2 py-0.5 bp-radius border"
+                  style={{
+                    borderColor: 'var(--bp-border)',
+                    backgroundColor: 'var(--bp-surface)',
+                    color: 'var(--bp-ink-2)',
+                  }}
+                >
+                  Active
+                </span>
+                <button
+                  type="button"
+                  onClick={onOpenDatabaseConnect}
+                  className="bp-btn"
+                  data-testid="db-connect-btn"
+                >
+                  Connect
+                </button>
+              </div>
             </div>
 
             {connectors.cloud_drives.map((drive) => (
@@ -143,29 +161,32 @@ export const DataView: React.FC<DataViewProps> = ({
                       ? `Last error: ${drive.last_error}`
                       : drive.configured
                         ? drive.last_synced_at
-                          ? `Last synced ${drive.last_synced_at} (${drive.files_synced} file(s))`
-                          : 'Ready to sync'
-                        : 'Set credentials in Studio Secrets'}
+                          ? `Last synced ${drive.last_synced_at} (${drive.files_synced} item(s))`
+                          : 'Connected — click Connect to browse tables & files'
+                        : 'Click Connect to authenticate, browse lists & files, and inspect structure'}
                   </div>
                 </div>
-                {drive.configured ? (
+                <div className="flex items-center gap-2 shrink-0">
+                  {drive.configured && (
+                    <button
+                      type="button"
+                      disabled={syncingProvider !== null}
+                      onClick={() => onSyncConnector(drive.id)}
+                      className="bp-btn inline-flex items-center gap-1.5"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      {syncingProvider === drive.id ? 'Syncing…' : 'Sync Now'}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    disabled={syncingProvider !== null}
-                    onClick={() => onSyncConnector(drive.id)}
-                    className="bp-btn inline-flex items-center gap-1.5"
+                    onClick={() => onOpenCloudConnect(drive.id)}
+                    className="bp-btn"
+                    data-testid={`cloud-connect-${drive.id}`}
                   >
-                    <RefreshCw className="w-3 h-3" />
-                    {syncingProvider === drive.id ? 'Syncing…' : 'Sync Now'}
+                    Connect
                   </button>
-                ) : (
-                  <span
-                    className="text-[11px] bp-mono"
-                    style={{ color: 'var(--bp-ink-subtle)' }}
-                  >
-                    Not configured
-                  </span>
-                )}
+                </div>
               </div>
             ))}
           </div>

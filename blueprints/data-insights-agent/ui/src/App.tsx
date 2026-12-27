@@ -11,6 +11,8 @@ import {
   type DictionaryEntry,
   type SourcesResponse,
 } from './lib/api';
+import { CloudConnectModal } from './components/CloudConnectModal';
+import { DatabaseConnectModal } from './components/DatabaseConnectModal';
 import { DataView } from './views/DataView';
 import { DictionaryView } from './views/DictionaryView';
 import { ThreadsView, type ThreadMessage } from './views/ThreadsView';
@@ -28,6 +30,8 @@ export const App: React.FC = () => {
   const [messages, setMessages] = useState<ThreadMessage[]>([]);
   const [busy, setBusy] = useState(false);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
+  const [dbModalOpen, setDbModalOpen] = useState(false);
+  const [cloudModalProvider, setCloudModalProvider] = useState<string | null>(null);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -245,6 +249,8 @@ export const App: React.FC = () => {
             uploadNotice={uploadNotice}
             onAttachFile={(f) => void handleAttachFile(f)}
             onSyncConnector={(provider) => void handleSyncConnector(provider)}
+            onOpenDatabaseConnect={() => setDbModalOpen(true)}
+            onOpenCloudConnect={(provider) => setCloudModalProvider(provider)}
           />
         )}
         {route === 'dictionary' && (
@@ -254,6 +260,32 @@ export const App: React.FC = () => {
           />
         )}
       </main>
+
+      <DatabaseConnectModal
+        open={dbModalOpen}
+        database={connectors?.database || null}
+        onClose={() => setDbModalOpen(false)}
+        onUpdated={({ connectors: c, sources: s, dictionary: d, notice }) => {
+          setConnectors(c);
+          setSources({ status: 'OK', ...s, dictionary: d });
+          setUploadNotice(notice);
+        }}
+      />
+
+      <CloudConnectModal
+        drive={
+          cloudModalProvider
+            ? (connectors?.cloud_drives || []).find((d) => d.id === cloudModalProvider) || null
+            : null
+        }
+        onClose={() => setCloudModalProvider(null)}
+        onOpenDictionary={() => setRoute('dictionary')}
+        onUpdated={({ connectors: c, sources: s, dictionary: d, notice }) => {
+          setConnectors(c);
+          setSources({ status: 'OK', ...s, dictionary: d });
+          setUploadNotice(notice);
+        }}
+      />
     </div>
   );
 };
