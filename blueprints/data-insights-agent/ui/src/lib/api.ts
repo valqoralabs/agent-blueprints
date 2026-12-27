@@ -123,11 +123,12 @@ export async function fetchSources(): Promise<SourcesResponse> {
 }
 
 export async function askAgent(prompt: string, threadId: string): Promise<AskResponse> {
+  const payload = threadId ? { prompt, ui_context: { thread_id: threadId } } : { prompt };
   const res = await fetch('./ask', {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt, thread_id: threadId }),
+    body: JSON.stringify(payload),
   });
   return readJson<AskResponse>(res);
 }

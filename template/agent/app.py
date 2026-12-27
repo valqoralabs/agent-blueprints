@@ -367,6 +367,8 @@ def invoke(state: Dict[str, Any], config: Optional[Dict[str, Any]] = None) -> Di
             thread_id = configurable.get("thread_id")
     if not thread_id:
         thread_id = current_state.get("thread_id")
+    if not thread_id and isinstance(current_state.get("ui_context"), dict):
+        thread_id = current_state["ui_context"].get("thread_id")
     thread_id_str = str(thread_id).strip() if thread_id else ""
 
     with span(
