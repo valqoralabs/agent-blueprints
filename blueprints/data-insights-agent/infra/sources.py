@@ -276,12 +276,14 @@ class SourcesStore:
         self.db = db
         self.sqlite_path = self.config.resolve_path(self.config.data.sqlite_path)
         if skip_default_seed is None:
+            has_ext_db = self.db is not None and getattr(self.db, "has_external_connector", lambda: False)()
             try:
-                from infra.packs import get_active_pack
+                from infra.packs import list_configured_doc_files
 
-                self._skip_default_seed = bool(get_active_pack().docs_dir)
+                has_configured_docs = bool(list_configured_doc_files())
             except Exception:
-                self._skip_default_seed = False
+                has_configured_docs = False
+            self._skip_default_seed = bool(has_ext_db or has_configured_docs)
         else:
             self._skip_default_seed = bool(skip_default_seed)
         self._lock = threading.RLock()
