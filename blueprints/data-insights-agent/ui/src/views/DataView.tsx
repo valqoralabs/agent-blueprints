@@ -7,6 +7,7 @@ interface DataViewProps {
   connectors: ConnectorsResponse | null;
   syncingProvider: string | null;
   uploadNotice: string | null;
+  readOnly?: boolean;
   onAttachFile: (file: File) => void;
   onSyncConnector: (provider?: string) => void;
   onOpenDatabaseConnect: () => void;
@@ -27,6 +28,7 @@ export const DataView: React.FC<DataViewProps> = ({
   connectors,
   syncingProvider,
   uploadNotice,
+  readOnly = false,
   onAttachFile,
   onSyncConnector,
   onOpenDatabaseConnect,
@@ -57,25 +59,36 @@ export const DataView: React.FC<DataViewProps> = ({
           </p>
         </div>
         <div>
-          <input
-            ref={fileRef}
-            type="file"
-            accept=".csv,.xlsx,.parquet,.pdf,.docx,.md,.markdown,.txt,.png,.jpg,.jpeg,.tif,.tiff,.webp"
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) onAttachFile(f);
-              e.target.value = '';
-            }}
-          />
-          <button
-            type="button"
-            onClick={() => fileRef.current?.click()}
-            className="bp-btn-primary"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            Upload File
-          </button>
+          {!readOnly ? (
+            <>
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".csv,.xlsx,.parquet,.pdf,.docx,.md,.markdown,.txt,.png,.jpg,.jpeg,.tif,.tiff,.webp"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) onAttachFile(f);
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                className="bp-btn-primary"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                Upload File
+              </button>
+            </>
+          ) : (
+            <span
+              className="text-[11px] bp-mono px-2 py-1 bp-radius border"
+              style={{ borderColor: 'var(--bp-border)', backgroundColor: 'var(--bp-surface)', color: 'var(--bp-ink-muted)' }}
+            >
+              Read-only access
+            </span>
+          )}
         </div>
       </div>
 
@@ -135,14 +148,16 @@ export const DataView: React.FC<DataViewProps> = ({
                 >
                   Active
                 </span>
-                <button
-                  type="button"
-                  onClick={onOpenDatabaseConnect}
-                  className="bp-btn"
-                  data-testid="db-connect-btn"
-                >
-                  Connect
-                </button>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    onClick={onOpenDatabaseConnect}
+                    className="bp-btn"
+                    data-testid="db-connect-btn"
+                  >
+                    Connect
+                  </button>
+                )}
               </div>
             </div>
 
@@ -166,27 +181,29 @@ export const DataView: React.FC<DataViewProps> = ({
                         : 'Managed in deployment settings — click Connect for setup & table browser'}
                   </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  {drive.configured && (
+                {!readOnly && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    {drive.configured && (
+                      <button
+                        type="button"
+                        disabled={syncingProvider !== null}
+                        onClick={() => onSyncConnector(drive.id)}
+                        className="bp-btn inline-flex items-center gap-1.5"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        {syncingProvider === drive.id ? 'Syncing…' : 'Sync Now'}
+                      </button>
+                    )}
                     <button
                       type="button"
-                      disabled={syncingProvider !== null}
-                      onClick={() => onSyncConnector(drive.id)}
-                      className="bp-btn inline-flex items-center gap-1.5"
+                      onClick={() => onOpenCloudConnect(drive.id)}
+                      className="bp-btn"
+                      data-testid={`cloud-connect-${drive.id}`}
                     >
-                      <RefreshCw className="w-3 h-3" />
-                      {syncingProvider === drive.id ? 'Syncing…' : 'Sync Now'}
+                      Connect
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => onOpenCloudConnect(drive.id)}
-                    className="bp-btn"
-                    data-testid={`cloud-connect-${drive.id}`}
-                  >
-                    Connect
-                  </button>
-                </div>
+                  </div>
+                )}
               </div>
             ))}
           </div>

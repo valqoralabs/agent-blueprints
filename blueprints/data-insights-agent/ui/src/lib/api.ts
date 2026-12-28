@@ -317,6 +317,96 @@ export async function previewCloudItem(
   return readJson(res);
 }
 
+export interface UserIdentity {
+  email: string;
+  display_name: string;
+  initial: string;
+  permission: string;
+  authenticated: boolean;
+}
+
+export interface ThreadSummary {
+  thread_id: string;
+  owner_email: string;
+  title: string;
+  title_custom: boolean;
+  turn_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PersistedThreadMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  created_at?: string;
+  artifacts?: AnswerArtifacts;
+  tool_trace?: ToolTraceStep[];
+}
+
+export async function fetchCurrentUser(): Promise<{ status: string; user: UserIdentity }> {
+  const res = await fetch('./api/user/me', { credentials: 'same-origin' });
+  return readJson(res);
+}
+
+export async function fetchUserThreads(): Promise<{
+  status: string;
+  user: UserIdentity;
+  threads: ThreadSummary[];
+}> {
+  const res = await fetch('./api/user/threads', { credentials: 'same-origin' });
+  return readJson(res);
+}
+
+export async function fetchUserThreadDetail(threadId: string): Promise<{
+  status: string;
+  thread: ThreadSummary;
+  messages: PersistedThreadMessage[];
+}> {
+  const res = await fetch(`./api/user/threads/detail?thread_id=${encodeURIComponent(threadId)}`, {
+    credentials: 'same-origin',
+  });
+  return readJson(res);
+}
+
+export async function askUserThread(
+  prompt: string,
+  threadId?: string,
+): Promise<AskResponse & { thread: ThreadSummary; threads: ThreadSummary[] }> {
+  const res = await fetch('./api/user/threads/ask', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt, thread_id: threadId || '' }),
+  });
+  return readJson(res);
+}
+
+export async function renameUserThread(
+  threadId: string,
+  title: string,
+): Promise<{ status: string; thread: ThreadSummary; threads: ThreadSummary[] }> {
+  const res = await fetch('./api/user/threads/rename', {
+    method: 'PUT',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ thread_id: threadId, title }),
+  });
+  return readJson(res);
+}
+
+export async function deleteUserThread(
+  threadId: string,
+): Promise<{ status: string; threads: ThreadSummary[] }> {
+  const res = await fetch('./api/user/threads/delete', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ thread_id: threadId }),
+  });
+  return readJson(res);
+}
+
 export async function importCloudItems(
   provider: string,
   items: CloudImportItemSpec[],

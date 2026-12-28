@@ -20,6 +20,7 @@ interface ThreadsViewProps {
   messages: ThreadMessage[];
   busy: boolean;
   uploadNotice: string | null;
+  readOnly?: boolean;
   onSend: (prompt: string) => void;
   onAttachFile: (file: File) => void;
 }
@@ -251,6 +252,7 @@ export const ThreadsView: React.FC<ThreadsViewProps> = ({
   messages,
   busy,
   uploadNotice,
+  readOnly = false,
   onSend,
   onAttachFile,
 }) => {
@@ -521,30 +523,34 @@ export const ThreadsView: React.FC<ThreadsViewProps> = ({
             className="flex items-center gap-2.5 border bp-radius px-3 py-2"
             style={{ borderColor: 'var(--bp-border-strong)', backgroundColor: 'var(--bp-bg)' }}
           >
-            <input
-              ref={fileRef}
-              type="file"
-              accept=".csv,.xlsx,.parquet,.pdf,.docx,.md,.markdown,.txt,.png,.jpg,.jpeg,.tif,.tiff,.webp"
-              className="hidden"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) onAttachFile(f);
-                e.target.value = '';
-              }}
-            />
-            <button
-              type="button"
-              onClick={() => fileRef.current?.click()}
-              title="Attach CSV, XLSX, PDF, or DOCX"
-              className="w-[22px] h-[22px] border bp-radius flex items-center justify-center shrink-0 cursor-pointer"
-              style={{
-                borderColor: 'var(--bp-border)',
-                backgroundColor: 'var(--bp-surface)',
-                color: 'var(--bp-ink-2)',
-              }}
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
+            {!readOnly && (
+              <>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept=".csv,.xlsx,.parquet,.pdf,.docx,.md,.markdown,.txt,.png,.jpg,.jpeg,.tif,.tiff,.webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) onAttachFile(f);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => fileRef.current?.click()}
+                  title="Attach CSV, XLSX, Parquet, PDF, or DOCX"
+                  className="w-[22px] h-[22px] border bp-radius flex items-center justify-center shrink-0 cursor-pointer"
+                  style={{
+                    borderColor: 'var(--bp-border)',
+                    backgroundColor: 'var(--bp-surface)',
+                    color: 'var(--bp-ink-2)',
+                  }}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
             <input
               type="text"
               value={draft}
