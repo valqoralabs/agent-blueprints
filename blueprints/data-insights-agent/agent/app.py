@@ -22,7 +22,7 @@ from infra.memory import get_memory
 from infra.packs import get_active_pack, get_app_title, seed_pack_documents_and_glossary
 from infra.sources import get_sources
 from infra.sync import get_sync_manager
-from infra.user_threads import AccessDeniedError, get_user_threads
+from infra.user_threads import AccessDeniedError, ThreadNotFoundError, get_user_threads
 
 init_otel_telemetry(service_name="agent")
 
@@ -267,9 +267,17 @@ def _require_editor(ctx: Optional[RequestContext]) -> Dict[str, Any]:
     return user
 
 
+def _err_tuple(exc: Exception) -> tuple:
+    code = int(getattr(exc, "status_code", 403 if isinstance(exc, AccessDeniedError) else 404))
+    return (code, {"error": str(exc)})
+
+
 @_upload_route
-def api_upload_source(ctx: RequestContext) -> Dict[str, Any]:
-    _require_editor(ctx)
+def api_upload_source(ctx: RequestContext) -> Any:
+    try:
+        _require_editor(ctx)
+    except AccessDeniedError as exc:
+        return _err_tuple(exc)
     payload = ctx.json(default={}) or {}
     filename = str(payload.get("filename") or "").strip()
     if not filename:
@@ -327,8 +335,11 @@ def api_list_connectors(ctx: Optional[RequestContext] = None) -> Dict[str, Any]:
 
 
 @app.route("/api/connectors/sync", methods=("POST",))
-def api_sync_connectors(ctx: RequestContext) -> Dict[str, Any]:
-    _require_editor(ctx)
+def api_sync_connectors(ctx: RequestContext) -> Any:
+    try:
+        _require_editor(ctx)
+    except AccessDeniedError as exc:
+        return _err_tuple(exc)
     payload = ctx.json(default={}) or {}
     provider = str(payload.get("provider") or "").strip().lower()
     force = bool(payload.get("force", False))
@@ -354,8 +365,11 @@ def api_browse_database_tables(ctx: Optional[RequestContext] = None) -> Dict[str
 
 
 @app.route("/api/connectors/database/tables/selection", methods=("PUT",))
-def api_save_database_tables(ctx: RequestContext) -> Dict[str, Any]:
-    _require_editor(ctx)
+def api_save_database_tables(ctx: RequestContext) -> Any:
+    try:
+        _require_editor(ctx)
+    except AccessDeniedError as exc:
+        return _err_tuple(exc)
     payload = ctx.json(default={}) or {}
     raw_tables = payload.get("tables")
     if raw_tables is None:
@@ -401,8 +415,11 @@ def api_preview_cloud_item(ctx: RequestContext) -> Dict[str, Any]:
 
 
 @app.route("/api/connectors/cloud/import", methods=("POST",))
-def api_import_cloud_items(ctx: RequestContext) -> Dict[str, Any]:
-    _require_editor(ctx)
+def api_import_cloud_items(ctx: RequestContext) -> Any:
+    try:
+        _require_editor(ctx)
+    except AccessDeniedError as exc:
+        return _err_tuple(exc)
     payload = ctx.json(default={}) or {}
     provider = str(payload.get("provider") or "").strip().lower()
     items = payload.get("items")
@@ -419,8 +436,11 @@ def api_import_cloud_items(ctx: RequestContext) -> Dict[str, Any]:
 
 
 @app.route("/api/dictionary", methods=("PUT",))
-def api_update_dictionary(ctx: RequestContext) -> Dict[str, Any]:
-    _require_editor(ctx)
+def api_update_dictionary(ctx: RequestContext) -> Any:
+    try:
+        _require_editor(ctx)
+    except AccessDeniedError as exc:
+        return _err_tuple(exc)
     payload = ctx.json(default={}) or {}
     entry = sources.update_dictionary_entry(
         table_name=str(payload.get("table_name") or ""),
@@ -437,25 +457,35 @@ def api_user_me(ctx: Optional[RequestContext] = None) -> Dict[str, Any]:
 
 
 @app.route("/api/user/threads", methods=("GET",))
-def api_user_list_threads(ctx: Optional[RequestContext] = None) -> Dict[str, Any]:
+def api_user_list_threads(ctx: Optional[RequestContext] = None) -> Any:
     user = _resolve_user(ctx)
+    try:
+        threads = user_threads.list_threads(user["email"])
+    except (AccessDeniedError, ThreadNotFoundError) as exc:
+        return _err_tuple(exc)
     return {
         "status": "ok",
         "user": user,
-        "threads": user_threads.list_threads(user["email"]),
+        "threads": threads,
     }
 
 
 @app.route("/api/user/threads/detail", methods=("GET",))
-def api_user_thread_detail(ctx: RequestContext) -> Dict[str, Any]:
+def api_user_thread_detail(ctx: RequestContext) -> Any:
     user = _resolve_user(ctx)
-    thread_id = str((getattr(ctx, "query", None) or {}).get("thread_id") or "").strip()
-    detail = user_threads.get_thread(user["email"], thread_id)
+    raw_q = (getattr(ctx, "query", None) or {}).get("thread_id")
+    if isinstance(raw_q, list):
+        raw_q = raw_q[0] if raw_q else ""
+    thread_id = str(raw_q or "").strip()
+    try:
+        detail = user_threads.get_thread(user["email"], thread_id)
+    except (AccessDeniedError, ThreadNotFoundError) as exc:
+        return _err_tuple(exc)
     return {"status": "ok", **detail}
 
 
 @app.route("/api/user/threads/ask", methods=("POST",))
-def api_user_thread_ask(ctx: RequestContext) -> Dict[str, Any]:
+def api_user_thread_ask(ctx: RequestContext) -> Any:
     user = _resolve_user(ctx)
     payload = ctx.json(default={}) or {}
     prompt = str(payload.get("prompt") or "").strip()
@@ -464,7 +494,10 @@ def api_user_thread_ask(ctx: RequestContext) -> Dict[str, Any]:
     raw_tid = str(payload.get("thread_id") or "").strip()
     thread_id = raw_tid or f"thr-{uuid.uuid4().hex[:12]}"
     # Fail closed with HTTP 403 if another user owns this thread_id.
-    user_threads.ensure_thread_ownership(user["email"], thread_id)
+    try:
+        user_threads.ensure_thread_ownership(user["email"], thread_id)
+    except (AccessDeniedError, ThreadNotFoundError) as exc:
+        return _err_tuple(exc)
 
     scoped_tid = f"{user['email']}::{thread_id}"
     result = invoke(
@@ -474,14 +507,17 @@ def api_user_thread_ask(ctx: RequestContext) -> Dict[str, Any]:
     response_text = str(result.get("response") or result.get("final_output") or "")
     artifacts = result.get("artifacts") if isinstance(result.get("artifacts"), dict) else {}
     tool_trace = result.get("tool_trace") if isinstance(result.get("tool_trace"), list) else []
-    thread_summary = user_threads.record_turn(
-        user["email"],
-        thread_id,
-        prompt,
-        response_text,
-        artifacts=artifacts,
-        tool_trace=tool_trace,
-    )
+    try:
+        thread_summary = user_threads.record_turn(
+            user["email"],
+            thread_id,
+            prompt,
+            response_text,
+            artifacts=artifacts,
+            tool_trace=tool_trace,
+        )
+    except (AccessDeniedError, ThreadNotFoundError) as exc:
+        return _err_tuple(exc)
     return {
         **result,
         "thread_id": thread_id,
@@ -491,12 +527,15 @@ def api_user_thread_ask(ctx: RequestContext) -> Dict[str, Any]:
 
 
 @app.route("/api/user/threads/rename", methods=("PUT",))
-def api_user_thread_rename(ctx: RequestContext) -> Dict[str, Any]:
+def api_user_thread_rename(ctx: RequestContext) -> Any:
     user = _resolve_user(ctx)
     payload = ctx.json(default={}) or {}
     thread_id = str(payload.get("thread_id") or "").strip()
     title = str(payload.get("title") or "").strip()
-    updated = user_threads.rename_thread(user["email"], thread_id, title)
+    try:
+        updated = user_threads.rename_thread(user["email"], thread_id, title)
+    except (AccessDeniedError, ThreadNotFoundError) as exc:
+        return _err_tuple(exc)
     return {
         "status": "ok",
         "thread": updated,
@@ -505,11 +544,14 @@ def api_user_thread_rename(ctx: RequestContext) -> Dict[str, Any]:
 
 
 @app.route("/api/user/threads/delete", methods=("POST",))
-def api_user_thread_delete(ctx: RequestContext) -> Dict[str, Any]:
+def api_user_thread_delete(ctx: RequestContext) -> Any:
     user = _resolve_user(ctx)
     payload = ctx.json(default={}) or {}
     thread_id = str(payload.get("thread_id") or "").strip()
-    user_threads.delete_thread(user["email"], thread_id)
+    try:
+        user_threads.delete_thread(user["email"], thread_id)
+    except (AccessDeniedError, ThreadNotFoundError) as exc:
+        return _err_tuple(exc)
     return {
         "status": "ok",
         "threads": user_threads.list_threads(user["email"]),
