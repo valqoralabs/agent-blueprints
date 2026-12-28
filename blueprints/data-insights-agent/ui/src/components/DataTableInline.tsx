@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import type { AnswerTable } from '../lib/api';
+import { buildTablePdfBytes, downloadPdfBytes } from '../lib/exportPdf';
 
 interface DataTableInlineProps {
   table: AnswerTable;
@@ -41,13 +42,25 @@ export const DataTableInline: React.FC<DataTableInlineProps> = ({ table }) => {
     URL.revokeObjectURL(url);
   };
 
+  const exportPdf = () => {
+    const slug = table.title.toLowerCase().replace(/[^a-z0-9]+/g, '_') || 'results';
+    downloadPdfBytes(
+      buildTablePdfBytes({
+        title: table.title,
+        columns: table.columns,
+        rows: sortedRows,
+      }),
+      `${slug}.pdf`,
+    );
+  };
+
   return (
     <div
       className="bp-radius border overflow-hidden"
       style={{ borderColor: 'var(--bp-border)', backgroundColor: 'var(--bp-bg)' }}
     >
       <div
-        className="px-3 py-1.5 border-b flex items-center justify-between"
+        className="px-3 py-1.5 border-b flex items-center justify-between gap-3"
         style={{ borderColor: 'var(--bp-border)', backgroundColor: 'var(--bp-surface)' }}
       >
         <span
@@ -56,14 +69,24 @@ export const DataTableInline: React.FC<DataTableInlineProps> = ({ table }) => {
         >
           {table.title} ({table.rows.length} {table.rows.length === 1 ? 'row' : 'rows'})
         </span>
-        <button
-          type="button"
-          onClick={exportCsv}
-          className="text-[11.5px] font-medium cursor-pointer bg-transparent border-0"
-          style={{ color: 'var(--bp-accent)' }}
-        >
-          Export CSV
-        </button>
+        <div className="flex items-center gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={exportPdf}
+            className="text-[11.5px] font-medium cursor-pointer bg-transparent border-0"
+            style={{ color: 'var(--bp-accent)' }}
+          >
+            Export PDF
+          </button>
+          <button
+            type="button"
+            onClick={exportCsv}
+            className="text-[11.5px] font-medium cursor-pointer bg-transparent border-0"
+            style={{ color: 'var(--bp-accent)' }}
+          >
+            Export CSV
+          </button>
+        </div>
       </div>
       <div className="overflow-x-auto max-h-72">
         <table className="bp-table">
