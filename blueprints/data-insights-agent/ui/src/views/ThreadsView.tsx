@@ -6,7 +6,9 @@ import type {
 } from '../lib/api';
 import { DataTableInline } from '../components/DataTableInline';
 import { InspectorPanel, type InspectorTab } from '../components/InspectorPanel';
+import { QueryProgressIndicator } from '../components/QueryProgressIndicator';
 import { ToolChainBar } from '../components/ToolChainBar';
+import { buildThreadTurnPdfBytes, downloadPdfBytes } from '../lib/exportPdf';
 
 export interface ThreadMessage {
   id: string;
@@ -21,6 +23,8 @@ interface ThreadsViewProps {
   busy: boolean;
   uploadNotice: string | null;
   readOnly?: boolean;
+  appTitle?: string;
+  threadTitle?: string;
   onSend: (prompt: string) => void;
   onAttachFile: (file: File) => void;
 }
@@ -253,6 +257,8 @@ export const ThreadsView: React.FC<ThreadsViewProps> = ({
   busy,
   uploadNotice,
   readOnly = false,
+  appTitle = 'Data Insights',
+  threadTitle = '',
   onSend,
   onAttachFile,
 }) => {
@@ -457,27 +463,51 @@ export const ThreadsView: React.FC<ThreadsViewProps> = ({
                   <DataTableInline key={tIdx} table={t} />
                 ))}
 
-                {(citations.length > 0 || (msg.artifacts?.sql_queries?.length || 0) > 0) && (
-                  <div
-                    className="pt-2 border-t flex items-center gap-4 text-[11.5px]"
-                    style={{ borderColor: 'var(--bp-divider-soft)', color: 'var(--bp-ink-muted)' }}
-                  >
-                    {citations.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedMsgId(msg.id);
-                          setSelectedCiteIdx(0);
-                          setInspectorTab('citation');
-                        }}
-                        className="bg-transparent border-0 p-0 cursor-pointer text-[11.5px]"
-                        style={{ color: 'var(--bp-ink-muted)' }}
-                      >
-                        <span className="bp-cite-link mr-1">[1]</span>
-                        {citations[0].filename}
-                      </button>
-                    )}
+                <div
+                  className="pt-2 border-t flex items-center gap-4 text-[11.5px]"
+                  style={{ borderColor: 'var(--bp-divider-soft)', color: 'var(--bp-ink-muted)' }}
+                >
+                  {citations.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedMsgId(msg.id);
+                        setSelectedCiteIdx(0);
+                        setInspectorTab('citation');
+                      }}
+                      className="bg-transparent border-0 p-0 cursor-pointer text-[11.5px]"
+                      style={{ color: 'var(--bp-ink-muted)' }}
+                    >
+                      <span className="bp-cite-link mr-1">[1]</span>
+                      {citations[0].filename}
+                    </button>
+                  )}
+                  <div className="ml-auto flex items-center gap-3.5 shrink-0">
+                    <button
+                      type="button"
+                      data-testid={`export-turn-pdf-${turnNum}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        downloadPdfBytes(
+                          buildThreadTurnPdfBytes({
+                            appTitle,
+                            threadTitle: threadTitle || `Turn #${turnNum}`,
+                            prompt: promptByAssistantId[msg.id] || 'Analysis Question',
+                            response: msg.content,
+                            tables,
+                            citations,
+                            sqlQueries: msg.artifacts?.sql_queries || [],
+                            toolTrace: trace,
+                          }),
+                          `analysis-turn-${turnNum}.pdf`,
+                        );
+                      }}
+                      className="bg-transparent border-0 p-0 cursor-pointer text-[11.5px] font-medium"
+                      style={{ color: 'var(--bp-accent)' }}
+                    >
+                      Export PDF
+                    </button>
                     {(msg.artifacts?.sql_queries?.length || 0) > 0 && (
                       <button
                         type="button"
@@ -486,23 +516,19 @@ export const ThreadsView: React.FC<ThreadsViewProps> = ({
                           setSelectedMsgId(msg.id);
                           setInspectorTab('sql');
                         }}
-                        className="ml-auto bg-transparent border-0 p-0 cursor-pointer text-[11.5px]"
+                        className="bg-transparent border-0 p-0 cursor-pointer text-[11.5px]"
                         style={{ color: 'var(--bp-ink-muted)' }}
                       >
                         ▸ View SQL
                       </button>
                     )}
                   </div>
-                )}
+                </div>
               </div>
             );
           })}
 
-          {busy && (
-            <div className="text-[12.5px] bp-mono" style={{ color: 'var(--bp-ink-muted)' }}>
-              Running query and searching sources…
-            </div>
-          )}
+          {busy && <QueryProgressIndicator />}
         </div>
 
         <div className="px-9 pb-6 pt-2 shrink-0">
@@ -560,7 +586,7 @@ export const ThreadsView: React.FC<ThreadsViewProps> = ({
               style={{ color: 'var(--bp-ink)' }}
             />
             <button type="submit" disabled={busy || !draft.trim()} className="bp-btn-primary">
-              Run
+              {busy ? 'Running…' : 'Run'}
             </button>
           </form>
         </div>

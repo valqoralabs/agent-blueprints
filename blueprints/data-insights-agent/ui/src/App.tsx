@@ -340,6 +340,8 @@ export const App: React.FC = () => {
             busy={busy}
             uploadNotice={uploadNotice}
             readOnly={isViewer}
+            appTitle={title}
+            threadTitle={activeThreadTitle}
             onSend={handleSend}
             onAttachFile={(f) => void handleAttachFile(f)}
           />
