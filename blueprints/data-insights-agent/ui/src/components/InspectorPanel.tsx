@@ -1,13 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Copy } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Copy } from 'lucide-react';
 import type {
   AnswerChart,
   AnswerCitation,
-  DictionaryEntry,
   ToolTraceStep,
 } from '../lib/api';
 
-export type InspectorTab = 'tools' | 'chart' | 'citation' | 'sql' | 'dictionary';
+export type InspectorTab = 'tools' | 'chart' | 'citation' | 'sql';
 
 interface InspectorPanelProps {
   activeTab: InspectorTab;
@@ -18,7 +17,10 @@ interface InspectorPanelProps {
   selectedCitationIdx: number;
   onSelectCitation: (idx: number) => void;
   sqlQueries: string[];
-  dictionary: DictionaryEntry[];
+  activeTurnNumber?: number;
+  activePrompt?: string;
+  totalTurns?: number;
+  onStepTurn?: (delta: -1 | 1) => void;
 }
 
 function formatChartValue(val: number): string {
@@ -126,23 +128,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   selectedCitationIdx,
   onSelectCitation,
   sqlQueries,
-  dictionary,
+  activeTurnNumber,
+  activePrompt,
+  totalTurns = 0,
+  onStepTurn,
 }) => {
-  const [dictFilter, setDictFilter] = useState('');
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
-
-  const filteredDict = useMemo(() => {
-    const q = dictFilter.trim().toLowerCase();
-    if (!q) return dictionary.slice(0, 40);
-    return dictionary
-      .filter(
-        (d) =>
-          `${d.table_name}.${d.column_name}`.toLowerCase().includes(q) ||
-          (d.description || '').toLowerCase().includes(q) ||
-          (d.aliases || '').toLowerCase().includes(q),
-      )
-      .slice(0, 40);
-  }, [dictionary, dictFilter]);
 
   const copySql = async (sql: string, idx: number) => {
     try {
@@ -159,10 +150,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     { id: 'chart', label: 'Chart' },
     { id: 'citation', label: citations.length > 0 ? `Citation (${citations.length})` : 'Citation' },
     { id: 'sql', label: sqlQueries.length > 0 ? `SQL (${sqlQueries.length})` : 'SQL' },
-    { id: 'dictionary', label: 'Dictionary' },
   ];
 
   const activeCitation = citations[selectedCitationIdx] || citations[0];
+  const canStepPrev = typeof activeTurnNumber === 'number' && activeTurnNumber > 1;
+  const canStepNext = typeof activeTurnNumber === 'number' && activeTurnNumber < totalTurns;
 
   return (
     <aside
@@ -194,6 +186,71 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         })}
       </div>
 
+      {typeof activeTurnNumber === 'number' && (
+        <div
+          data-testid="inspector-turn-context"
+          className="px-4 py-2 border-b flex items-center justify-between gap-2 shrink-0"
+          style={{
+            borderColor: 'var(--bp-border)',
+            backgroundColor: 'var(--bp-bg)',
+          }}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className="bp-mono text-[10.5px] font-semibold px-1.5 py-0.5 bp-radius border shrink-0"
+              style={{
+                borderColor: 'var(--bp-accent)',
+                color: 'var(--bp-accent)',
+                backgroundColor: 'var(--bp-surface-alt)',
+              }}
+            >
+              Turn #{activeTurnNumber}
+            </span>
+            {activePrompt && (
+              <span
+                className="text-[11.5px] truncate"
+                style={{ color: 'var(--bp-ink-2)' }}
+                title={activePrompt}
+              >
+                {activePrompt}
+              </span>
+            )}
+          </div>
+          {totalTurns > 1 && onStepTurn && (
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                data-testid="inspector-prev-turn"
+                disabled={!canStepPrev}
+                onClick={() => onStepTurn(-1)}
+                title="Previous turn"
+                className="w-6 h-6 flex items-center justify-center border bp-radius bg-transparent cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                style={{
+                  borderColor: 'var(--bp-border)',
+                  color: 'var(--bp-ink-2)',
+                }}
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                data-testid="inspector-next-turn"
+                disabled={!canStepNext}
+                onClick={() => onStepTurn(1)}
+                title="Next turn"
+                className="w-6 h-6 flex items-center justify-center border bp-radius bg-transparent cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                style={{
+                  borderColor: 'var(--bp-border)',
+                  color: 'var(--bp-ink-2)',
+                }}
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="flex-1 overflow-y-auto p-5 space-y-5">
         {activeTab === 'tools' && (
           <div className="space-y-3">
@@ -219,10 +276,31 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     }}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="bp-mono text-[12px] font-semibold" style={{ color: 'var(--bp-ink)' }}>
-                        {step.step}. {step.tool}
-                      </span>
-                      <span className="bp-mono bp-tabnum text-[11px]" style={{ color: 'var(--bp-ink-subtle)' }}>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="bp-mono text-[12px] font-semibold truncate" style={{ color: 'var(--bp-ink)' }}>
+                          {step.step}. {step.tool}
+                        </span>
+                        {step.status && (
+                          <span
+                            className="text-[10px] bp-mono px-1.5 py-0.5 bp-radius border shrink-0"
+                            style={{
+                              borderColor:
+                                step.status === 'ERROR' || step.status === 'UNAVAILABLE'
+                                  ? 'var(--bp-ink)'
+                                  : 'var(--bp-border)',
+                              color:
+                                step.status === 'ERROR' || step.status === 'UNAVAILABLE'
+                                  ? 'var(--bp-ink)'
+                                  : 'var(--bp-ink-muted)',
+                              backgroundColor: 'var(--bp-surface)',
+                              fontWeight: step.status === 'ERROR' || step.status === 'UNAVAILABLE' ? 600 : 400,
+                            }}
+                          >
+                            {step.status}
+                          </span>
+                        )}
+                      </div>
+                      <span className="bp-mono bp-tabnum text-[11px] shrink-0" style={{ color: 'var(--bp-ink-subtle)' }}>
                         {Math.round(step.duration_ms)} ms
                       </span>
                     </div>
@@ -372,60 +450,6 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </div>
               ))
             )}
-          </div>
-        )}
-
-        {activeTab === 'dictionary' && (
-          <div className="space-y-3">
-            <input
-              type="text"
-              value={dictFilter}
-              onChange={(e) => setDictFilter(e.target.value)}
-              placeholder="Filter columns or acronyms..."
-              className="w-full px-2.5 py-1.5 text-[12px] border bp-radius focus:outline-none"
-              style={{
-                borderColor: 'var(--bp-border-strong)',
-                backgroundColor: 'var(--bp-bg)',
-                color: 'var(--bp-ink)',
-              }}
-            />
-            <div
-              className="border bp-radius divide-y"
-              style={{ borderColor: 'var(--bp-border)', backgroundColor: 'var(--bp-bg)' }}
-            >
-              {filteredDict.length === 0 ? (
-                <div className="p-3 text-[12px]" style={{ color: 'var(--bp-ink-muted)' }}>
-                  No matching dictionary entries.
-                </div>
-              ) : (
-                filteredDict.map((entry) => (
-                  <div
-                    key={`${entry.table_name}.${entry.column_name}`}
-                    className="p-2.5 space-y-0.5"
-                    style={{ borderColor: 'var(--bp-divider-soft)' }}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="bp-mono text-[11.5px] font-semibold" style={{ color: 'var(--bp-ink)' }}>
-                        {entry.table_name}.{entry.column_name}
-                      </span>
-                      <span className="bp-mono text-[10px]" style={{ color: 'var(--bp-ink-subtle)' }}>
-                        {entry.inferred_type}
-                      </span>
-                    </div>
-                    {entry.description && (
-                      <div className="text-[11.5px]" style={{ color: 'var(--bp-ink-2)' }}>
-                        {entry.description}
-                      </div>
-                    )}
-                    {entry.aliases && (
-                      <div className="text-[10.5px] bp-mono" style={{ color: 'var(--bp-ink-muted)' }}>
-                        aliases: {entry.aliases}
-                      </div>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
           </div>
         )}
       </div>
