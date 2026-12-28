@@ -236,7 +236,6 @@ export const App: React.FC = () => {
             messages={messages}
             busy={busy}
             uploadNotice={uploadNotice}
-            dictionary={sources?.dictionary || []}
             onSend={handleSend}
             onAttachFile={(f) => void handleAttachFile(f)}
           />

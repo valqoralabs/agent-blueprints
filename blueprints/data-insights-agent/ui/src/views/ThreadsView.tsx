@@ -2,7 +2,6 @@ import React, { useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import type {
   AnswerArtifacts,
-  DictionaryEntry,
   ToolTraceStep,
 } from '../lib/api';
 import { DataTableInline } from '../components/DataTableInline';
@@ -21,7 +20,6 @@ interface ThreadsViewProps {
   messages: ThreadMessage[];
   busy: boolean;
   uploadNotice: string | null;
-  dictionary: DictionaryEntry[];
   onSend: (prompt: string) => void;
   onAttachFile: (file: File) => void;
 }
@@ -253,7 +251,6 @@ export const ThreadsView: React.FC<ThreadsViewProps> = ({
   messages,
   busy,
   uploadNotice,
-  dictionary,
   onSend,
   onAttachFile,
 }) => {
@@ -263,10 +260,36 @@ export const ThreadsView: React.FC<ThreadsViewProps> = ({
   const [selectedCiteIdx, setSelectedCiteIdx] = useState(0);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
-  const assistantMsgs = messages.filter((m) => m.role === 'assistant');
+  // Pair every user prompt with its following assistant response into numbered turns.
+  const assistantMsgs: ThreadMessage[] = [];
+  const turnByMsgId: Record<string, number> = {};
+  const promptByAssistantId: Record<string, string> = {};
+  const assistantByUserId: Record<string, string> = {};
+  let turnCounter = 0;
+  let lastUserMsg: ThreadMessage | null = null;
+  for (const m of messages) {
+    if (m.role === 'user') {
+      turnCounter += 1;
+      turnByMsgId[m.id] = turnCounter;
+      lastUserMsg = m;
+    } else {
+      const tNum = turnCounter || assistantMsgs.length + 1;
+      turnByMsgId[m.id] = tNum;
+      assistantMsgs.push(m);
+      if (lastUserMsg) {
+        promptByAssistantId[m.id] = lastUserMsg.content;
+        assistantByUserId[lastUserMsg.id] = m.id;
+        lastUserMsg = null;
+      }
+    }
+  }
+
   const activeMsg =
     assistantMsgs.find((m) => m.id === selectedMsgId) ||
     assistantMsgs[assistantMsgs.length - 1];
+  const activeAssistantIdx = activeMsg ? assistantMsgs.findIndex((m) => m.id === activeMsg.id) : -1;
+  const activeTurnNumber = activeMsg ? turnByMsgId[activeMsg.id] : undefined;
+  const activePrompt = activeMsg ? promptByAssistantId[activeMsg.id] : undefined;
 
   const activeArtifacts = activeMsg?.artifacts;
   const activeTrace = activeMsg?.tool_trace || activeArtifacts?.tool_trace || [];
@@ -274,11 +297,22 @@ export const ThreadsView: React.FC<ThreadsViewProps> = ({
   const activeCitations = activeArtifacts?.citations || [];
   const activeSql = activeArtifacts?.sql_queries || [];
 
+  const handleStepTurn = (delta: -1 | 1) => {
+    if (activeAssistantIdx < 0) return;
+    const next = assistantMsgs[activeAssistantIdx + delta];
+    if (next) {
+      setSelectedMsgId(next.id);
+      setSelectedCiteIdx(0);
+    }
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const q = draft.trim();
     if (!q || busy) return;
     setDraft('');
+    setSelectedMsgId(null);
+    setSelectedCiteIdx(0);
     onSend(q);
   };
 
@@ -305,14 +339,36 @@ export const ThreadsView: React.FC<ThreadsViewProps> = ({
           )}
 
           {messages.map((msg) => {
+            const turnNum = turnByMsgId[msg.id];
             if (msg.role === 'user') {
+              const pairedAssistantId = assistantByUserId[msg.id];
               return (
                 <div
                   key={msg.id}
-                  className="border-l-2 pl-3.5 py-0.5 text-[14px] font-medium"
+                  onClick={() => {
+                    if (pairedAssistantId) {
+                      setSelectedMsgId(pairedAssistantId);
+                      setSelectedCiteIdx(0);
+                    }
+                  }}
+                  className={`border-l-2 pl-3.5 py-0.5 space-y-1 ${pairedAssistantId ? 'cursor-pointer' : ''}`}
                   style={{ borderLeftColor: 'var(--bp-ink)', color: 'var(--bp-ink)' }}
                 >
-                  {msg.content}
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="text-[10px] font-semibold uppercase tracking-[0.06em]"
+                      style={{ color: 'var(--bp-ink-muted)' }}
+                    >
+                      You
+                    </span>
+                    <span
+                      className="bp-mono text-[10.5px]"
+                      style={{ color: 'var(--bp-ink-subtle)' }}
+                    >
+                      Turn #{turnNum}
+                    </span>
+                  </div>
+                  <div className="text-[14px] font-medium">{msg.content}</div>
                 </div>
               );
             }
@@ -320,22 +376,72 @@ export const ThreadsView: React.FC<ThreadsViewProps> = ({
             const trace = msg.tool_trace || msg.artifacts?.tool_trace || [];
             const tables = msg.artifacts?.tables || [];
             const citations = msg.artifacts?.citations || [];
+            const isSelected = activeMsg?.id === msg.id;
 
             return (
               <div
                 key={msg.id}
-                onClick={() => setSelectedMsgId(msg.id)}
-                className="space-y-4 cursor-default"
+                data-testid={`assistant-turn-${turnNum}`}
+                data-active={isSelected ? 'true' : 'false'}
+                onClick={() => {
+                  setSelectedMsgId(msg.id);
+                  setSelectedCiteIdx(0);
+                }}
+                className="pl-3.5 pr-3 py-3 border bp-radius border-l-2 space-y-3.5 cursor-pointer transition-colors"
+                style={{
+                  borderLeftColor: isSelected ? 'var(--bp-accent)' : 'var(--bp-border)',
+                  borderColor: isSelected ? 'var(--bp-border-strong)' : 'var(--bp-divider-soft)',
+                  backgroundColor: isSelected ? 'var(--bp-surface-alt)' : 'var(--bp-bg)',
+                }}
               >
-                {trace.length > 0 && (
-                  <ToolChainBar
-                    trace={trace}
-                    onInspectTools={() => {
-                      setSelectedMsgId(msg.id);
-                      setInspectorTab('tools');
-                    }}
-                  />
-                )}
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    {trace.length > 0 && (
+                      <ToolChainBar
+                        trace={trace}
+                        onInspectTools={() => {
+                          setSelectedMsgId(msg.id);
+                          setInspectorTab('tools');
+                        }}
+                      />
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {isSelected ? (
+                      <span
+                        data-testid="turn-inspecting-badge"
+                        className="bp-mono text-[10.5px] font-medium"
+                        style={{ color: 'var(--bp-accent)' }}
+                      >
+                        Inspecting · #{turnNum}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedMsgId(msg.id);
+                          setSelectedCiteIdx(0);
+                        }}
+                        className="bp-mono text-[10.5px] bg-transparent border-0 p-0 cursor-pointer"
+                        style={{ color: 'var(--bp-ink-subtle)' }}
+                      >
+                        Inspect #{turnNum}
+                      </button>
+                    )}
+                    <span
+                      data-testid="ai-response-tag"
+                      className="text-[10px] font-medium uppercase tracking-[0.04em] px-1.5 py-0.5 border bp-radius"
+                      style={{
+                        borderColor: 'var(--bp-border)',
+                        backgroundColor: 'var(--bp-surface)',
+                        color: 'var(--bp-ink-muted)',
+                      }}
+                    >
+                      AI Response
+                    </span>
+                  </div>
+                </div>
 
                 <div className="space-y-2.5">
                   {renderMarkdownBlocks(msg.content, (cIdx) => {
@@ -357,7 +463,8 @@ export const ThreadsView: React.FC<ThreadsViewProps> = ({
                     {citations.length > 0 && (
                       <button
                         type="button"
-                        onClick={() => {
+                        onClick={(e) => {
+                          e.stopPropagation();
                           setSelectedMsgId(msg.id);
                           setSelectedCiteIdx(0);
                           setInspectorTab('citation');
@@ -372,7 +479,8 @@ export const ThreadsView: React.FC<ThreadsViewProps> = ({
                     {(msg.artifacts?.sql_queries?.length || 0) > 0 && (
                       <button
                         type="button"
-                        onClick={() => {
+                        onClick={(e) => {
+                          e.stopPropagation();
                           setSelectedMsgId(msg.id);
                           setInspectorTab('sql');
                         }}
@@ -462,7 +570,10 @@ export const ThreadsView: React.FC<ThreadsViewProps> = ({
         selectedCitationIdx={selectedCiteIdx}
         onSelectCitation={setSelectedCiteIdx}
         sqlQueries={activeSql}
-        dictionary={dictionary}
+        activeTurnNumber={activeTurnNumber}
+        activePrompt={activePrompt}
+        totalTurns={assistantMsgs.length}
+        onStepTurn={handleStepTurn}
       />
     </div>
   );
