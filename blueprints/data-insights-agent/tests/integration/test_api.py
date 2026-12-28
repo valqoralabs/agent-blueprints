@@ -407,3 +407,141 @@ def test_connectors_database_tables_and_cloud_endpoints(running_server) -> None:
             body={"provider": "sharepoint", "item_id": "doc-1", "kind": "document", "name": "Policy.pdf"},
         )
     assert uncfg_pv.value.code == 400
+
+
+def _http_json_headers(
+    url: str,
+    *,
+    method: str = "GET",
+    token: str = "",
+    body: dict | None = None,
+    extra_headers: dict | None = None,
+):
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    headers = {"Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    if extra_headers:
+        headers.update(extra_headers)
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=10.0) as resp:
+        return resp.status, json.loads(resp.read().decode("utf-8"))
+
+
+def test_user_isolated_threads_and_viewer_role_enforcement(running_server) -> None:
+    base_url, token = running_server
+    alice = {"X-Valqora-User-Email": "alice@example.com", "X-Valqora-App-Permission": "owner"}
+    bob = {"X-Valqora-User-Email": "bob@example.com", "X-Valqora-App-Permission": "owner"}
+    viewer = {"X-Valqora-User-Email": "viewer@example.com", "X-Valqora-App-Permission": "viewer"}
+
+    # Identity endpoint reflects verified header
+    st, me_a = _http_json_headers(f"{base_url}/api/user/me", token=token, extra_headers=alice)
+    assert st == 200
+    assert me_a["user"]["email"] == "alice@example.com"
+    assert me_a["user"]["display_name"] == "alice"
+
+    # Alice asks Turn 1 ("hello") -> Turn 2 substantive question -> auto-title upgrades
+    st, ask1 = _http_json_headers(
+        f"{base_url}/api/user/threads/ask",
+        method="POST",
+        token=token,
+        body={"prompt": "hello"},
+        extra_headers=alice,
+    )
+    assert st == 200
+    tid = ask1["thread_id"]
+    assert ask1["thread"]["title"] == "New conversation"
+
+    st, ask2 = _http_json_headers(
+        f"{base_url}/api/user/threads/ask",
+        method="POST",
+        token=token,
+        body={"prompt": "What is the most recent NIP or POS transaction?", "thread_id": tid},
+        extra_headers=alice,
+    )
+    assert st == 200
+    assert ask2["thread"]["title"] == "Most recent NIP or POS transaction"
+
+    # Bob does not see Alice's thread
+    st, bob_list = _http_json_headers(f"{base_url}/api/user/threads", token=token, extra_headers=bob)
+    assert st == 200
+    assert bob_list["threads"] == []
+
+    # Bob gets 403 on detail, ask, rename, delete for Alice's thread
+    with pytest.raises(urllib.error.HTTPError) as e_detail:
+        _http_json_headers(f"{base_url}/api/user/threads/detail?thread_id={tid}", token=token, extra_headers=bob)
+    assert e_detail.value.code == 403
+
+    with pytest.raises(urllib.error.HTTPError) as e_ask:
+        _http_json_headers(
+            f"{base_url}/api/user/threads/ask",
+            method="POST",
+            token=token,
+            body={"prompt": "hijack", "thread_id": tid},
+            extra_headers=bob,
+        )
+    assert e_ask.value.code == 403
+
+    with pytest.raises(urllib.error.HTTPError) as e_ren:
+        _http_json_headers(
+            f"{base_url}/api/user/threads/rename",
+            method="PUT",
+            token=token,
+            body={"thread_id": tid, "title": "stolen"},
+            extra_headers=bob,
+        )
+    assert e_ren.value.code == 403
+
+    with pytest.raises(urllib.error.HTTPError) as e_del:
+        _http_json_headers(
+            f"{base_url}/api/user/threads/delete",
+            method="POST",
+            token=token,
+            body={"thread_id": tid},
+            extra_headers=bob,
+        )
+    assert e_del.value.code == 403
+
+    # Alice renames & deletes cleanly
+    st, renamed = _http_json_headers(
+        f"{base_url}/api/user/threads/rename",
+        method="PUT",
+        token=token,
+        body={"thread_id": tid, "title": "Daily NIP Check"},
+        extra_headers=alice,
+    )
+    assert st == 200
+    assert renamed["thread"]["title"] == "Daily NIP Check"
+
+    st, deleted = _http_json_headers(
+        f"{base_url}/api/user/threads/delete",
+        method="POST",
+        token=token,
+        body={"thread_id": tid},
+        extra_headers=alice,
+    )
+    assert st == 200
+    assert deleted["threads"] == []
+
+    # Viewer gets 403 on workspace mutations
+    with pytest.raises(urllib.error.HTTPError) as v_dict:
+        _http_json_headers(
+            f"{base_url}/api/dictionary",
+            method="PUT",
+            token=token,
+            body={"table_name": "records", "column_name": "id", "description": "nope"},
+            extra_headers=viewer,
+        )
+    assert v_dict.value.code == 403
+
+    with pytest.raises(urllib.error.HTTPError) as v_tbl:
+        _http_json_headers(
+            f"{base_url}/api/connectors/database/tables/selection",
+            method="PUT",
+            token=token,
+            body={"tables": ["records"]},
+            extra_headers=viewer,
+        )
+    assert v_tbl.value.code == 403

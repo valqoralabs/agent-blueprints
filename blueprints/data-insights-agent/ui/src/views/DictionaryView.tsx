@@ -3,6 +3,7 @@ import type { DictionaryEntry } from '../lib/api';
 
 interface DictionaryViewProps {
   entries: DictionaryEntry[];
+  readOnly?: boolean;
   onSave: (entry: DictionaryEntry, description: string, aliases: string) => Promise<void>;
 }
 
@@ -19,7 +20,7 @@ function formatCompactType(raw: string): string {
   return COMPACT_TYPES[upper] || upper || 'TEXT';
 }
 
-export const DictionaryView: React.FC<DictionaryViewProps> = ({ entries, onSave }) => {
+export const DictionaryView: React.FC<DictionaryViewProps> = ({ entries, readOnly = false, onSave }) => {
   const [filter, setFilter] = useState('');
   const [tableFilter, setTableFilter] = useState('');
   const [drafts, setDrafts] = useState<Record<string, { description: string; aliases: string }>>({});
@@ -135,7 +136,8 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({ entries, onSave 
                     <input
                       type="text"
                       value={d.description}
-                      placeholder="Add definition…"
+                      disabled={readOnly}
+                      placeholder={readOnly ? '—' : 'Add definition…'}
                       onChange={(e) =>
                         setDrafts((prev) => ({
                           ...prev,
@@ -154,7 +156,8 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({ entries, onSave 
                     <input
                       type="text"
                       value={d.aliases}
-                      placeholder="comma-separated"
+                      disabled={readOnly}
+                      placeholder={readOnly ? '—' : 'comma-separated'}
                       onChange={(e) =>
                         setDrafts((prev) => ({
                           ...prev,
@@ -170,25 +173,27 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({ entries, onSave 
                     />
                   </td>
                   <td className="text-right">
-                    <button
-                      type="button"
-                      disabled={savingKey === key}
-                      className="bp-btn"
-                      onClick={async () => {
-                        setSavingKey(key);
-                        try {
-                          await onSave(entry, d.description, d.aliases);
-                          setSavedKey(key);
-                          window.setTimeout(() => {
-                            setSavedKey((cur) => (cur === key ? null : cur));
-                          }, 1500);
-                        } finally {
-                          setSavingKey(null);
-                        }
-                      }}
-                    >
-                      {savingKey === key ? 'Saving…' : savedKey === key ? 'Saved' : 'Save'}
-                    </button>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        disabled={savingKey === key}
+                        className="bp-btn"
+                        onClick={async () => {
+                          setSavingKey(key);
+                          try {
+                            await onSave(entry, d.description, d.aliases);
+                            setSavedKey(key);
+                            window.setTimeout(() => {
+                              setSavedKey((cur) => (cur === key ? null : cur));
+                            }, 1500);
+                          } finally {
+                            setSavingKey(null);
+                          }
+                        }}
+                      >
+                        {savingKey === key ? 'Saving…' : savedKey === key ? 'Saved' : 'Save'}
+                      </button>
+                    )}
                   </td>
                 </tr>
               );

@@ -1,18 +1,26 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  askAgent,
+  askUserThread,
+  deleteUserThread,
   fetchConnectors,
+  fetchCurrentUser,
   fetchSources,
   fetchState,
+  fetchUserThreadDetail,
+  fetchUserThreads,
+  renameUserThread,
   syncConnectors,
   updateDictionaryEntry,
   uploadSource,
   type ConnectorsResponse,
   type DictionaryEntry,
   type SourcesResponse,
+  type ThreadSummary,
+  type UserIdentity,
 } from './lib/api';
 import { CloudConnectModal } from './components/CloudConnectModal';
 import { DatabaseConnectModal } from './components/DatabaseConnectModal';
+import { ThreadMenu } from './components/ThreadMenu';
 import { DataView } from './views/DataView';
 import { DictionaryView } from './views/DictionaryView';
 import { ThreadsView, type ThreadMessage } from './views/ThreadsView';
@@ -23,15 +31,20 @@ export const App: React.FC = () => {
   const [route, setRoute] = useState<ActiveRoute>('threads');
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [title, setTitle] = useState('Data Insights');
+  const [user, setUser] = useState<UserIdentity | null>(null);
+  const [threads, setThreads] = useState<ThreadSummary[]>([]);
+  const [activeThreadTitle, setActiveThreadTitle] = useState('');
   const [sources, setSources] = useState<SourcesResponse | null>(null);
   const [connectors, setConnectors] = useState<ConnectorsResponse | null>(null);
   const [syncingProvider, setSyncingProvider] = useState<string | null>(null);
-  const [threadId, setThreadId] = useState(() => `thr-${Date.now()}`);
+  const [threadId, setThreadId] = useState('');
   const [messages, setMessages] = useState<ThreadMessage[]>([]);
   const [busy, setBusy] = useState(false);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
   const [dbModalOpen, setDbModalOpen] = useState(false);
   const [cloudModalProvider, setCloudModalProvider] = useState<string | null>(null);
+
+  const isViewer = user?.permission === 'viewer';
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -41,21 +54,49 @@ export const App: React.FC = () => {
     document.title = title;
   }, [title]);
 
+  const loadThreadDetail = useCallback(async (tid: string) => {
+    const detail = await fetchUserThreadDetail(tid);
+    setThreadId(detail.thread.thread_id);
+    setActiveThreadTitle(detail.thread.title);
+    setMessages(
+      (detail.messages || []).map((m) => ({
+        id: m.id,
+        role: m.role,
+        content: m.content,
+        artifacts: m.artifacts,
+        tool_trace: m.tool_trace,
+      })),
+    );
+  }, []);
+
   const loadBootstrap = useCallback(async () => {
     try {
-      const [st, src, conn] = await Promise.all([
+      const [st, src, conn, meRes, thrRes] = await Promise.all([
         fetchState(),
         fetchSources(),
         fetchConnectors().catch(() => null),
+        fetchCurrentUser().catch(() => null),
+        fetchUserThreads().catch(() => null),
       ]);
       const resolvedTitle = st.agent?.title || st.agent?.name;
       if (resolvedTitle) setTitle(resolvedTitle);
       setSources(src);
       if (conn) setConnectors(conn);
+      if (meRes?.user) setUser(meRes.user);
+      if (thrRes?.user && !meRes?.user) setUser(thrRes.user);
+      const userList = thrRes?.threads || [];
+      setThreads(userList);
+      if (userList.length > 0) {
+        try {
+          await loadThreadDetail(userList[0].thread_id);
+        } catch {
+          // Stay on fresh thread if latest fails to load
+        }
+      }
     } catch {
       // Keep UI usable while backend starts
     }
-  }, []);
+  }, [loadThreadDetail]);
 
   useEffect(() => {
     void loadBootstrap();
@@ -70,7 +111,10 @@ export const App: React.FC = () => {
     setMessages((prev) => [...prev, userMsg]);
     setBusy(true);
     try {
-      const res = await askAgent(prompt, threadId);
+      const res = await askUserThread(prompt, threadId);
+      if (res.thread_id) setThreadId(res.thread_id);
+      if (res.thread?.title) setActiveThreadTitle(res.thread.title);
+      if (Array.isArray(res.threads)) setThreads(res.threads);
       const assistantMsg: ThreadMessage = {
         id: `a-${Date.now()}`,
         role: 'assistant',
@@ -164,9 +208,39 @@ export const App: React.FC = () => {
   };
 
   const handleNewThread = () => {
-    setThreadId(`thr-${Date.now()}`);
+    setThreadId('');
+    setActiveThreadTitle('');
     setMessages([]);
     setRoute('threads');
+  };
+
+  const handleSelectThread = async (tid: string) => {
+    try {
+      await loadThreadDetail(tid);
+      setRoute('threads');
+    } catch (err) {
+      setUploadNotice(`Unable to open thread: ${err instanceof Error ? err.message : 'error'}`);
+    }
+  };
+
+  const handleRenameThread = async (tid: string, nextTitle: string) => {
+    const res = await renameUserThread(tid, nextTitle);
+    setThreads(res.threads);
+    if (tid === threadId) setActiveThreadTitle(res.thread.title);
+  };
+
+  const handleDeleteThread = async (tid: string) => {
+    const res = await deleteUserThread(tid);
+    setThreads(res.threads);
+    if (tid === threadId) {
+      if (res.threads.length > 0) {
+        await loadThreadDetail(res.threads[0].thread_id);
+      } else {
+        setThreadId('');
+        setActiveThreadTitle('');
+        setMessages([]);
+      }
+    }
   };
 
   const navItems: Array<{ id: ActiveRoute; label: string }> = [
@@ -216,6 +290,15 @@ export const App: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
+          <ThreadMenu
+            threads={threads}
+            activeThreadId={threadId}
+            activeTitle={activeThreadTitle}
+            onNewThread={handleNewThread}
+            onSelectThread={(tid) => void handleSelectThread(tid)}
+            onRenameThread={handleRenameThread}
+            onDeleteThread={handleDeleteThread}
+          />
           <button
             type="button"
             data-testid="theme-toggle"
@@ -224,9 +307,29 @@ export const App: React.FC = () => {
           >
             {theme === 'light' ? 'Dark' : 'Light'}
           </button>
-          <button type="button" className="bp-btn" onClick={handleNewThread}>
-            + New thread
-          </button>
+          {user && (
+            <>
+              <div className="h-4 w-px mx-0.5" style={{ backgroundColor: 'var(--bp-border)' }} />
+              <div
+                data-testid="user-identity-chip"
+                title={`${user.email} (${user.permission})`}
+                className="flex items-center gap-1.5 text-[12px] select-none"
+                style={{ color: 'var(--bp-ink-2)' }}
+              >
+                <span
+                  className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-semibold border shrink-0"
+                  style={{
+                    borderColor: 'var(--bp-border-strong)',
+                    backgroundColor: 'var(--bp-bg)',
+                    color: 'var(--bp-ink)',
+                  }}
+                >
+                  {user.initial}
+                </span>
+                <span className="max-w-[120px] truncate">{user.display_name}</span>
+              </div>
+            </>
+          )}
         </div>
       </header>
 
@@ -236,6 +339,7 @@ export const App: React.FC = () => {
             messages={messages}
             busy={busy}
             uploadNotice={uploadNotice}
+            readOnly={isViewer}
             onSend={handleSend}
             onAttachFile={(f) => void handleAttachFile(f)}
           />
@@ -246,6 +350,7 @@ export const App: React.FC = () => {
             connectors={connectors}
             syncingProvider={syncingProvider}
             uploadNotice={uploadNotice}
+            readOnly={isViewer}
             onAttachFile={(f) => void handleAttachFile(f)}
             onSyncConnector={(provider) => void handleSyncConnector(provider)}
             onOpenDatabaseConnect={() => setDbModalOpen(true)}
@@ -255,36 +360,41 @@ export const App: React.FC = () => {
         {route === 'dictionary' && (
           <DictionaryView
             entries={sources?.dictionary || []}
+            readOnly={isViewer}
             onSave={handleSaveDictionary}
           />
         )}
       </main>
 
-      <DatabaseConnectModal
-        open={dbModalOpen}
-        database={connectors?.database || null}
-        onClose={() => setDbModalOpen(false)}
-        onUpdated={({ connectors: c, sources: s, dictionary: d, notice }) => {
-          setConnectors(c);
-          setSources({ status: 'OK', ...s, dictionary: d });
-          setUploadNotice(notice);
-        }}
-      />
+      {!isViewer && (
+        <>
+          <DatabaseConnectModal
+            open={dbModalOpen}
+            database={connectors?.database || null}
+            onClose={() => setDbModalOpen(false)}
+            onUpdated={({ connectors: c, sources: s, dictionary: d, notice }) => {
+              setConnectors(c);
+              setSources({ status: 'OK', ...s, dictionary: d });
+              setUploadNotice(notice);
+            }}
+          />
 
-      <CloudConnectModal
-        drive={
-          cloudModalProvider
-            ? (connectors?.cloud_drives || []).find((d) => d.id === cloudModalProvider) || null
-            : null
-        }
-        onClose={() => setCloudModalProvider(null)}
-        onOpenDictionary={() => setRoute('dictionary')}
-        onUpdated={({ connectors: c, sources: s, dictionary: d, notice }) => {
-          setConnectors(c);
-          setSources({ status: 'OK', ...s, dictionary: d });
-          setUploadNotice(notice);
-        }}
-      />
+          <CloudConnectModal
+            drive={
+              cloudModalProvider
+                ? (connectors?.cloud_drives || []).find((d) => d.id === cloudModalProvider) || null
+                : null
+            }
+            onClose={() => setCloudModalProvider(null)}
+            onOpenDictionary={() => setRoute('dictionary')}
+            onUpdated={({ connectors: c, sources: s, dictionary: d, notice }) => {
+              setConnectors(c);
+              setSources({ status: 'OK', ...s, dictionary: d });
+              setUploadNotice(notice);
+            }}
+          />
+        </>
+      )}
     </div>
   );
 };
